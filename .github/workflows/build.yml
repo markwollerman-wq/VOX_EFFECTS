@@ -1,0 +1,48 @@
+name: Build plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write          # lets the build publish a Release with the plugin file
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel --target VoxEffects_VST3
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp -R "build/VoxEffects_artefacts/Release/VST3/VOX Effects.vst3" dist/
+          codesign --force --deep -s - "dist/VOX Effects.vst3"
+          echo "Architectures:"; lipo -archs "dist/VOX Effects.vst3/Contents/MacOS/VOX Effects"
+          cd dist
+          ditto -c -k --keepParent "VOX Effects.vst3" VoxEffects-VST3-mac.zip
+          rm -rf "VOX Effects.vst3"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoxEffects-macOS
+          path: dist
+
+      # Backup delivery: the same zip as a GitHub Release (Code tab > Releases),
+      # in case artifact downloads time out
+      - name: Publish release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" dist/VoxEffects-VST3-mac.zip --repo "${{ github.repository }}" \
+            --title "VOX Effects build ${{ github.run_number }}" \
+            --notes "Mac build (Apple Silicon + Intel). Download VoxEffects-VST3-mac.zip."
