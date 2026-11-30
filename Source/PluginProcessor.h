@@ -44,12 +44,13 @@ public:
     // ---- source vocal
     bool loadFile (const juce::File&, juce::String& error);
     bool hasSource() const { return sourceOrig.getNumSamples() > 0; }
-    const vox::Audio& getSourceAudio() const { return source; }
+    const vox::Audio& getSourceAudio() const { static const vox::Audio empty; return source ? *source : empty; }
     juce::String getSourceName() const { return sourceName; }
     double getRenderSampleRate() const { return renderSr; }
 
     // ---- result
-    void generate (bool newVariation);
+    void generate (bool newVariation, bool synchronous = false);   // renders on a background thread
+    bool isRendering() const { return rendering.load(); }
     std::shared_ptr<const vox::RenderResult> getResult() const { return result; }
     bool hasResult() const { return result != nullptr && result->ok; }
     double getBpm() const { return hostBpm.load(); }
@@ -83,7 +84,7 @@ private:
     juce::AudioBuffer<float> sourceOrig;   // as loaded, at its own sample rate
     double sourceOrigSr = 44100.0;
     juce::String sourceName;
-    vox::Audio source;                     // resampled to the host rate, stereo
+    std::shared_ptr<const vox::Audio> source;   // resampled to the host rate, stereo (shared with the render thread)
     double renderSr = 44100.0;
     uint32_t seed = 1;
     bool wantResult = false;
@@ -97,6 +98,10 @@ private:
     std::atomic<bool> bpmFromHost { false };
     double renderedBpm = 0.0;
     int dirtyTicks = -1;
+    std::atomic<int> requestId { 0 };
+    std::atomic<bool> rendering { false };
+    void publish (std::shared_ptr<const vox::RenderResult>, int id);
+    juce::ThreadPool renderPool { 1 };   // last member: destroyed first, so no job outlives the processor
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (VoxProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoxProcessor)

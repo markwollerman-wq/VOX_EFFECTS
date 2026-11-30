@@ -46,6 +46,7 @@ static juce::File makeHelloWav (const juce::File& dir, double sr)
 }
 
 static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+static void settle (VoxProcessor& p) { pump (300); for (int i = 0; i < 2000 && p.isRendering(); ++i) pump (20); pump (50); }
 
 static void snapshot (VoxProcessor& p, int selectIdx, const juce::File& out)
 {
@@ -88,6 +89,8 @@ int main (int argc, char** argv)
     std::cout << "Load + generate" << std::endl;
     juce::String err;
     check (p.loadFile (hello, err), "loads hello.wav " + err);
+    check (p.isRendering(), "renders in the background");
+    settle (p);
     check (p.hasResult(), "generates on load");
     const double spb = sr * 60.0 / 150.0;
     check (std::abs (p.getResult()->audio.size() - spb) < 2, "trim only = 1 beat (" + juce::String (p.getResult()->audio.size() / spb, 3) + ")");
@@ -96,7 +99,7 @@ int main (int argc, char** argv)
     p.setSetting ("length", 3);   // 2 bars
     p.setSetting ("shatter.on", 1);
     p.setSetting ("leadin.on", 1);
-    pump (500);   // auto-update after settings change
+    settle (p);   // auto-update after settings change
     auto r = p.getResult();
     check (std::abs (r->audio.size() - spb * 12) < 2, "chop 2 bars + 1-bar lead in = 3 bars (" + juce::String (r->audio.size() / spb / 4, 3) + " bars)");
     check (r->vocalStart == (int) std::round (spb * 4), "vocal lands on bar 2");
@@ -138,13 +141,14 @@ int main (int argc, char** argv)
     check (p.saveRecipe ("Crystal Test"), "save recipe");
     check (p.getRecipeNames().contains ("Crystal Test") && p.getRecipeNames()[0] == "Crystal Riser", "recipe list: " + p.getRecipeNames().joinIntoString (", "));
     p.resetAll();
-    pump (500);
+    settle (p);
     check (p.getSetting ("shatter.on") < 0.5 && p.getSetting ("trim.on") < 0.5 && p.hasSource(), "Reset All turns everything off, vocal stays loaded");
     check (p.loadRecipe ("Crystal Test") && p.getSetting ("shatter.on") > 0.5 && p.getSetting ("length") == 3, "load saved recipe");
     for (auto n : { "Crystal Riser", "Glitch Hello", "Backwards Ghost", "Tape Drop" })
     {
         p.loadRecipe (n);
         p.generate (true);
+        settle (p);
         auto rr = p.getResult();
         check (rr->ok && rr->audio.peak() > 0.05f && rr->audio.peak() <= 1.0f, juce::String (n) + ": " + rr->summary + " [" + rr->tag + "]");
         auto f = outDir.getChildFile (juce::String (n).replaceCharacter (' ', '_') + ".wav");
@@ -153,7 +157,7 @@ int main (int argc, char** argv)
 
     std::cout << "Ableton state save / reopen" << std::endl;
     p.loadRecipe ("Crystal Test");
-    pump (500);
+    settle (p);
     auto before = p.getResult();
     juce::MemoryBlock state;
     p.getStateInformation (state);
@@ -164,7 +168,7 @@ int main (int argc, char** argv)
     buf.clear();
     p2.processBlock (buf, midi);
     p2.setStateInformation (state.getData(), (int) state.getSize());
-    pump (500);
+    settle (p2);
     auto after = p2.getResult();
     bool same = after && after->audio.size() == before->audio.size();
     if (same)
@@ -175,18 +179,44 @@ int main (int argc, char** argv)
 
     std::cout << "Sample-rate change" << std::endl;
     p2.prepareToPlay (44100.0, 512);
-    pump (500);
+    settle (p2);
     check (p2.getResult() && std::abs (p2.getResult()->sampleRate - 44100.0) < 1, "re-renders at 44.1 kHz");
+
+    std::cout << "v1.2: Key, Speed, Stretch, Telephone, Tail Out" << std::endl;
+    p.resetAll();
+    p.setSetting ("trim.on", 1);
+    p.setSetting ("key", 5);
+    settle (p);
+    check (p.getResult()->keyShift == 5 && p.getResult()->detectedMidi >= 0, "key +5 applied, detected note " + juce::String (p.getResult()->detectedMidi));
+    check (p.makeFileName().contains ("key+5"), "file name has the key: " + p.makeFileName());
+    check (p.saveRecipe ("Key Test"), "recipe with key");
+    p.setSetting ("key", 0);
+    p.loadRecipe ("Key Test");
+    check (p.getSetting ("key") == 5.0, "recipe restores key");
+    p.setSetting ("tailout.on", 1);
+    settle (p);
+    check (std::abs (p.getResult()->audio.size() - spb * 5) < 2, "1 beat + 1 bar tail = 5 beats");
+    // many quick changes: only the last one wins, nothing stale
+    for (int k = -6; k <= 6; ++k) p.setSetting ("key", k);
+    settle (p);
+    check (p.getResult()->keyShift == 6 && ! p.isRendering(), "rapid knob changes settle on the last value");
+    p.resetAll();
+    settle (p);
 
     std::cout << "Screenshots" << std::endl;
     p.loadRecipe ("Crystal Riser");
+    p.setSetting ("key", 3);
+    p.setSetting ("tailout.on", 1);
     p.setSetting ("chop.on", 1);
     p.setSetting ("length", 2);
     p.generate (false);
-    snapshot (p, 12, outDir.getChildFile ("screenshot.png"));
-    snapshot (p, 13, outDir.getChildFile ("screenshot_leadin.png"));
+    settle (p);
+    snapshot (p, 14, outDir.getChildFile ("screenshot.png"));
+    snapshot (p, 15, outDir.getChildFile ("screenshot_leadin.png"));
+    snapshot (p, 17, outDir.getChildFile ("screenshot_tailout.png"));
     p.setSetting ("trim.sens", -10);
     p.generate (false);
+    settle (p);
     snapshot (p, 0, outDir.getChildFile ("screenshot_trim.png"));
     VoxProcessor empty;
     snapshot (empty, 1, outDir.getChildFile ("screenshot_empty.png"));

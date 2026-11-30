@@ -1,5 +1,6 @@
 // VOX Effects (WOLLER) - the settings table shared by the engine, the UI and recipes.
 #pragma once
+#include <cmath>
 #include <map>
 #include <string>
 #include <vector>
@@ -34,6 +35,12 @@ inline ParamDef choice (const std::string& k, const std::string& l, std::vector<
     return { k, l, ParamType::Choice, 0.0, (double) c.size() - 1, (double) d, std::move (c), "" };
 }
 
+inline const std::vector<std::string>& lengthChoices()
+{
+    static const std::vector<std::string> c = { "Original", "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars" };
+    return c;
+}
+
 // Chain order. The engine runs the effects in exactly this order.
 inline const std::vector<EffectDef>& effects()
 {
@@ -42,9 +49,13 @@ inline const std::vector<EffectDef>& effects()
                             choice ("trim.end", "End", { "Off", "On" }, 1),
                             knob ("trim.sens", "Sensitivity", -70, -3, -45, " dB"),
                             knob ("trim.fade", "Fade", 1, 20, 4, " ms") } },
+        { "stretch", "STRETCH", { choice ("stretch.mode", "Mode", { "Fit to Length", "Amount" }, 0),
+                                  choice ("stretch.amount", "Amount", { "x1.5", "x2", "x3", "x4", "x8" }, 1),
+                                  choice ("stretch.style", "Style", { "Clean", "Tape", "Ambient" }, 0),
+                                  knob ("stretch.smooth", "Smoothness", 0, 100, 40, " %") } },
         { "chop", "CHOP", { choice ("chop.div", "Chop", { "1/4", "1/8", "1/16", "1/32" }, 2) } },
         { "shuffle", "SHUFFLE", { knob ("shuffle.amount", "Amount", 0, 100, 100, " %") } },
-        { "halfdbl", "HALF/DBL", { choice ("halfdbl.mode", "Speed", { "Half", "Double" }, 0),
+        { "halfdbl", "SPEED", { choice ("halfdbl.mode", "Speed", { "Half", "Double", "Triple", "Quad" }, 0),
                                    choice ("halfdbl.style", "Style", { "Keep pitch", "Tape" }, 0) } },
         { "reverse", "REVERSE", { choice ("reverse.what", "Reverse", { "Each slice", "Whole" }, 0) } },
         { "freeze", "FREEZE", { knob ("freeze.pos", "Position", 0, 100, 30, " %"),
@@ -62,6 +73,10 @@ inline const std::vector<EffectDef>& effects()
                             knob ("gate.depth", "Depth", 0, 100, 100, " %") } },
         { "robot", "ROBOT", { knob ("robot.tone", "Tone", 50, 300, 120, " Hz"),
                               knob ("robot.mix", "Mix", 0, 100, 100, " %") } },
+        { "telephone", "TELEPHONE", { choice ("telephone.type", "Type", { "Landline", "Cell", "Walkie-talkie", "Old radio" }, 0),
+                                      knob ("telephone.drive", "Drive", 0, 100, 40, " %"),
+                                      knob ("telephone.noise", "Noise", 0, 100, 25, " %"),
+                                      knob ("telephone.mix", "Mix", 0, 100, 100, " %") } },
         { "shatter", "SHATTER", { knob ("shatter.amount", "Amount", 0, 100, 70, " %"),
                                   knob ("shatter.crush", "Crush", 0, 100, 40, " %"),
                                   knob ("shatter.space", "Space", 0, 100, 50, " %"),
@@ -73,17 +88,30 @@ inline const std::vector<EffectDef>& effects()
                                  choice ("leadin.source", "Source Size", { "1/32", "1/16", "1/8", "1/4" }, 1) } },
         { "tapestop", "TAPE STOP", { choice ("tapestop.length", "Length", { "1/2 beat", "1 beat", "2 beats", "1 bar" }, 1),
                                      knob ("tapestop.curve", "Curve", 0, 100, 50, " %") } },
+        { "tailout", "TAIL OUT", { choice ("tailout.style", "Style", { "Echo", "Reverb", "Both" }, 0),
+                                   choice ("tailout.length", "Tail Length", { "1 beat", "1/2 bar", "1 bar", "2 bars", "4 bars" }, 2),
+                                   choice ("tailout.time", "Echo Time", { "1/4", "1/8", "Dotted 1/8", "1/4 triplet" }, 2),
+                                   knob ("tailout.feedback", "Feedback", 0, 100, 55, " %"),
+                                   knob ("tailout.size", "Size", 0, 100, 70, " %"),
+                                   knob ("tailout.darken", "Darken", 0, 100, 50, " %"),
+                                   choice ("tailout.feed", "Feed", { "Whole vocal", "Last word" }, 1) } },
     };
     return fx;
 }
 
-inline const std::vector<std::string>& lengthChoices()
+
+// Global settings that aren't effects: Length (index into lengthChoices) and Key.
+inline const std::vector<ParamDef>& globals()
 {
-    static const std::vector<std::string> c = { "Original", "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars" };
-    return c;
+    static const std::vector<ParamDef> g = {
+        choice ("length", "Length", lengthChoices(), 0),
+        knob ("key", "Key", -12, 12, 0, " st"),
+        choice ("key.natural", "Natural voice", { "Off", "On" }, 1),
+    };
+    return g;
 }
 
-// Plain settings: "<id>.on" (0/1), every param key, and "length" (index into lengthChoices).
+// Plain settings: "<id>.on" (0/1), every param key, and the globals.
 struct Settings
 {
     std::map<std::string, double> v;
@@ -95,16 +123,18 @@ struct Settings
         for (auto& e : effects())
             for (auto& p : e.params)
                 if (p.key == k) return p.def;
+        for (auto& p : globals())
+            if (p.key == k) return p.def;
         return 0.0;
     }
-    int geti (const std::string& k) const { return (int) (get (k) + 0.5); }
+    int geti (const std::string& k) const { return (int) std::lround (get (k)); }
     bool on (const std::string& id) const { return get (id + ".on") > 0.5; }
     void set (const std::string& k, double x) { v[k] = x; }
 
     static Settings defaults()
     {
         Settings s;
-        s.set ("length", 0);
+        for (auto& p : globals()) s.set (p.key, p.def);
         for (auto& e : effects())
         {
             s.set (e.id + ".on", e.id == "trim" ? 1.0 : 0.0);

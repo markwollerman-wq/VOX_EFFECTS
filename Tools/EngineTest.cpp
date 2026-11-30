@@ -112,7 +112,7 @@ int main()
             std::printf ("  + %-9s len %.2f beats, vocal at %.2f beats, diff %.4f, peak %.2f  [%s]\n", e.name.c_str(),
                          rr.audio.size() / spb, rr.vocalStart / spb, diff, rr.audio.peak(), rr.summary.c_str());
             CHECK (sane (rr), "%s not sane", e.id.c_str());
-            CHECK (diff > 1e-3 || e.id == "leadin", "%s did nothing", e.id.c_str());
+            CHECK (diff > 1e-3 || e.id == "leadin" || e.id == "tailout", "%s did nothing", e.id.c_str());
         }
         Settings all = s;
         for (auto& e : effects()) all.set (e.id + ".on", 1);
@@ -144,6 +144,101 @@ int main()
             t.set ("trim.on", 0); t.set ("leadin.on", 1);
             auto rl = render (src, sr, bpm, t, 1);
             CHECK (rl.trimStart > sr * 0.24, "lead in did not snap to transient with trim off");
+        }
+
+        // ---------- v1.2: Stretch ----------
+        for (int li = 1; li < 6; ++li)
+            for (int st = 0; st < 3; ++st)
+            {
+                Settings t = Settings::defaults();
+                t.set ("stretch.on", 1); t.set ("stretch.style", st); t.set ("length", li);
+                auto rs = render (src, sr, bpm, t, 1);
+                CHECK (sane (rs) && std::abs (rs.audio.size() - lenBeats[li] * spb) <= 2, "stretch fit %s style %d: %.3f beats", lenNames[li], st, rs.audio.size() / spb);
+                CHECK (rs.audio.peak() > 0.05f, "stretch style %d silent", st);
+            }
+        {
+            Settings t = Settings::defaults();
+            t.set ("stretch.on", 1); t.set ("chop.on", 1); t.set ("length", 3);
+            auto rs = render (src, sr, bpm, t, 1);
+            std::printf ("  stretch to 2 bars then chop 1/16: %s\n", rs.summary.c_str());
+            CHECK (rs.summary.rfind ("32 slices x 1 = 2 bars", 0) == 0, "stretch+chop summary %s", rs.summary.c_str());
+            t = Settings::defaults();
+            t.set ("stretch.on", 1); t.set ("stretch.mode", 1); t.set ("stretch.amount", 3);   // x4, no chop
+            rs = render (src, sr, bpm, t, 1);
+            const double expBeats = std::ceil (4.0 * (render (src, sr, bpm, Settings::defaults(), 1).trimEnd - render (src, sr, bpm, Settings::defaults(), 1).trimStart) / spb - 0.15);
+            CHECK (std::abs (rs.audio.size() - expBeats * spb) <= 2, "stretch x4 = %.0f whole beats (%.3f)", expBeats, rs.audio.size() / spb);
+        }
+        // ---------- v1.2: Speed ----------
+        for (int m = 0; m < 4; ++m)
+            for (int st = 0; st < 2; ++st)
+            {
+                Settings t = s;   // chop 1/16, 1 bar
+                t.set ("halfdbl.on", 1); t.set ("halfdbl.mode", m); t.set ("halfdbl.style", st);
+                auto rs = render (src, sr, bpm, t, 1);
+                const double want = m == 0 ? 8 * spb : 4 * spb;
+                CHECK (sane (rs) && std::abs (rs.audio.size() - want) <= 2, "speed mode %d len %.3f", m, rs.audio.size() / spb);
+                if (m >= 2)
+                {
+                    const int seg = (int) std::round (4 * spb / (m + 1));
+                    double d = 0;
+                    for (int i = 0; i < seg; ++i) d += std::abs (rs.audio.ch[0][(size_t) i] - rs.audio.ch[0][(size_t) (i + seg)]);
+                    CHECK (d < 1e-2, "speed mode %d should repeat the pattern (%.4f)", m, d);
+                }
+            }
+        // ---------- v1.2: Telephone ----------
+        for (int ty = 0; ty < 4; ++ty)
+        {
+            Settings t = Settings::defaults();
+            t.set ("telephone.on", 1); t.set ("telephone.type", ty);
+            auto rt = render (src, sr, bpm, t, 1);
+            CHECK (sane (rt) && rt.audio.peak() > 0.05f && rmsDiff (rt.audio, render (src, sr, bpm, Settings::defaults(), 1).audio) > 0.01, "telephone type %d", ty);
+        }
+        // ---------- v1.2: Tail Out ----------
+        for (int fe = 0; fe < 2; ++fe)
+            for (int sty = 0; sty < 3; ++sty)
+                for (int tl = 0; tl < 5; ++tl)
+                {
+                    Settings t = s;   // chop 1/16, 1 bar
+                    t.set ("tailout.on", 1); t.set ("tailout.style", sty); t.set ("tailout.length", tl); t.set ("tailout.feed", fe);
+                    auto rt = render (src, sr, bpm, t, 1);
+                    static const double tb[5] = { 1, 2, 4, 8, 16 };
+                    CHECK (sane (rt) && std::abs (rt.audio.size() - (4 + tb[tl]) * spb) <= 1, "tail len %d: %.3f beats", tl, rt.audio.size() / spb);
+                    double endE = 0, tailE = 0;
+                    for (int i = rt.audio.size() - (int) (sr * 0.005); i < rt.audio.size(); ++i) endE = std::max (endE, (double) std::abs (rt.audio.ch[0][(size_t) i]));
+                    for (int i = (int) (4 * spb); i < (int) ((4 + tb[tl]) * spb); ++i) tailE = std::max (tailE, (double) std::abs (rt.audio.ch[0][(size_t) i]) + std::abs (rt.audio.ch[1][(size_t) i]));
+                    CHECK (endE < 0.01, "tail must end in silence (%.4f)", endE);
+                    CHECK (tailE > 0.02, "tail should be audible (feed %d style %d len %d: %.4f)", fe, sty, tl, tailE);
+                    if (fe == 1 && sty == 0)
+                    {
+                        // last word only: the first 3/4 of the vocal stays dry
+                        double d = 0;
+                        for (int i = 0; i < (int) (3 * spb); ++i) d = std::max (d, (double) std::abs (rt.audio.ch[0][(size_t) i] - base.ch[0][(size_t) i]));
+                        CHECK (d < 1e-4, "last word mode changed the dry vocal (%.5f)", d);
+                    }
+                }
+        // ---------- v1.2: Key ----------
+        {
+            const int det = detectNote (Settings::defaults().on ("trim") ? render (src, sr, bpm, Settings::defaults(), 1).audio : src, sr);
+            std::printf ("  detected note: %d\n", det);
+            CHECK (det >= 50 && det <= 56, "detects the ~150-180 Hz vowels (got %d)", det);
+            for (int k : { -7, -3, 5, 12 })
+                for (int nat = 0; nat < 2; ++nat)
+                {
+                    Settings t = Settings::defaults();
+                    t.set ("key", k); t.set ("key.natural", nat);
+                    auto rk = render (src, sr, bpm, t, 1);
+                    const int d2 = detectNote (rk.audio, sr);
+                    CHECK (sane (rk) && rk.detectedMidi == det && std::abs (d2 - (det + k)) <= 1, "key %+d natural %d: note %d -> %d", k, nat, det, d2);
+                }
+        }
+        // ---------- everything on (all 18) ----------
+        {
+            Settings t = s;
+            for (auto& e : effects()) t.set (e.id + ".on", 1);
+            t.set ("key", 3);
+            auto r18 = render (src, sr, bpm, t, 9);
+            std::printf ("  ALL 18 + key: %.2f beats [%s]\n", r18.audio.size() / spb, r18.tag.c_str());
+            CHECK (sane (r18), "all 18 not sane");
         }
         // Loud breath before the vocal: the old -20 dB limit can't remove it, the new range can
         {

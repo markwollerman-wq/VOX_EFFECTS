@@ -5,6 +5,12 @@ using namespace colours;
 
 static juce::Font boldFont (float size) { return juce::Font (juce::FontOptions (size, juce::Font::bold)); }
 
+static juce::String noteName (int midi)
+{
+    static const char* n[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    return midi < 0 ? juce::String() : juce::String (n[midi % 12]) + juce::String (midi / 12 - 1);
+}
+
 static void glowRect (juce::Graphics& g, juce::Rectangle<float> r, float corner, juce::Colour c, float strength = 1.0f)
 {
     for (int i = 4; i >= 1; --i)
@@ -119,6 +125,12 @@ void WaveView::paint (juce::Graphics& g)
         g.setFont (boldFont (11.0f));
         g.setColour (red);
         g.drawText (title, r.reduced (10, 6).toNearestInt(), juce::Justification::topLeft);
+    }
+    if (info.isNotEmpty())
+    {
+        g.setFont (boldFont (12.5f));
+        g.setColour (text);
+        g.drawText (info, r.reduced (10, 5).toNearestInt(), juce::Justification::topRight);
     }
     if (audio == nullptr || audio->size() == 0)
     {
@@ -320,6 +332,28 @@ VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
     settingsTitle.setColour (juce::Label::textColourId, red);
     addAndMakeVisible (settingsTitle);
 
+    keyLabel.setText ("KEY", juce::dontSendNotification);
+    keyLabel.setFont (boldFont (11.5f));
+    keyLabel.setColour (juce::Label::textColourId, red);
+    addAndMakeVisible (keyLabel);
+    keySlider.setRange (-12.0, 12.0, 1.0);
+    keySlider.setIncDecButtonsMode (juce::Slider::incDecButtonsNotDraggable);
+    keySlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 64, 32);
+    keySlider.setColour (juce::Slider::textBoxOutlineColourId, line);
+    keySlider.setDoubleClickReturnValue (true, 0.0);
+    keySlider.textFromValueFunction = [] (double v) { const int k = (int) std::lround (v); return (k > 0 ? "+" : "") + juce::String (k) + " st"; };
+    keySlider.valueFromTextFunction = [] (const juce::String& t) { return (double) t.retainCharacters ("-0123456789").getIntValue(); };
+    keySlider.setValue (proc.getSetting ("key"), juce::dontSendNotification);
+    keySlider.onValueChange = [this] { if (! updatingUi) proc.setSetting ("key", keySlider.getValue()); };
+    addAndMakeVisible (keySlider);
+    naturalBtn.setClickingTogglesState (true);
+    naturalBtn.onClick = [this] { if (! updatingUi) proc.setSetting ("key.natural", naturalBtn.getToggleState() ? 1.0 : 0.0); };
+    addAndMakeVisible (naturalBtn);
+    noteLabel.setFont (boldFont (13.0f));
+    noteLabel.setColour (juce::Label::textColourId, textDim);
+    noteLabel.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (noteLabel);
+
     generateBtn.getProperties().set ("big", true);
     generateBtn.onClick = [this] {
         if (! proc.hasSource()) { setStatus ("Drop a vocal in first.", true); return; }
@@ -453,7 +487,7 @@ void VoxEditor::resized()
     for (auto* b : lengthBtns) b->setBounds (lr.removeFromLeft (lw));
 
     auto grid = juce::Rectangle<int> (24, 352, W - 48, 162);
-    const int cols = 4, rows = 4, tw = grid.getWidth() / cols, th = grid.getHeight() / rows;
+    const int cols = 6, rows = 3, tw = grid.getWidth() / cols, th = grid.getHeight() / rows;
     for (int i = 0; i < tiles.size(); ++i)
         tiles[i]->setBounds (grid.getX() + (i % cols) * tw, grid.getY() + (i / cols) * th, tw - 6, th - 4);
 
@@ -464,7 +498,12 @@ void VoxEditor::resized()
     auto gen = juce::Rectangle<int> (14, 648, W - 28, 44);
     resetBtn.setBounds (gen.removeFromRight (130));
     generateBtn.setBounds (gen.removeFromRight (220));
-    summary.setBounds (gen.reduced (8, 0));
+    keyLabel.setBounds (gen.removeFromLeft (40).withTrimmedLeft (6));
+    keySlider.setBounds (gen.removeFromLeft (150).reduced (0, 4));
+    gen.removeFromLeft (6);
+    naturalBtn.setBounds (gen.removeFromLeft (150));
+    noteLabel.setBounds (gen.reduced (10, 0));
+    summary.setVisible (false);
 
     // result
     const int ry = 698;
@@ -497,7 +536,7 @@ void VoxEditor::buildSettingsPanel()
     if (settingsArea.isEmpty()) return;
 
     auto area = settingsArea.reduced (14, 0).withTrimmedTop (22).withTrimmedBottom (6);
-    const int slotW = 170;
+    const int slotW = std::min (170, area.getWidth() / std::max (1, (int) e.params.size()));
     int x = area.getX();
     for (auto& pd : e.params)
     {
@@ -544,7 +583,10 @@ void VoxEditor::buildSettingsPanel()
         { "trim", "Cuts silence from the start and end of the vocal before anything else." },
         { "chop", "Equal time slices, each repeated to fill the LENGTH." },
         { "shuffle", "Mixes up the slice order. GENERATE gives a new order each time." },
-        { "halfdbl", "Half doubles the length. Double plays the pattern twice." },
+        { "stretch", "Fit to Length fills the LENGTH exactly. Runs before Chop." },
+        { "halfdbl", "Half doubles the length. Double/Triple/Quad repeat the pattern 2/3/4x." },
+        { "telephone", "Phone or radio speaker: thin, small and lo-fi." },
+        { "tailout", "Echo or reverb ringing out after the vocal." },
         { "reverse", "Each slice backwards, or the whole result." },
         { "freeze", "Holds one tiny moment of the vocal as a long drone." },
         { "pitch", "Step makes each repeat climb (needs CHOP)." },
@@ -634,6 +676,18 @@ void VoxEditor::refreshAll()
     resultView.sampleRate = res ? res->sampleRate : 44100.0;
     resultView.bpm = res ? res->bpm : 120.0;
     resultView.markerSample = res && res->leadBars > 0 ? res->vocalStart : -1;
+    keySlider.setValue (proc.getSetting ("key"), juce::dontSendNotification);
+    naturalBtn.setToggleState (proc.getSetting ("key.natural") > 0.5, juce::dontSendNotification);
+    if (res && proc.hasSource())
+    {
+        if (res->detectedMidi >= 0)
+            noteLabel.setText ("NOTE  " + noteName (res->detectedMidi) + (res->keyShift != 0 ? "  ->  " + noteName (res->detectedMidi + res->keyShift) : juce::String()), juce::dontSendNotification);
+        else
+            noteLabel.setText ("NOTE  no clear pitch", juce::dontSendNotification);
+    }
+    else
+        noteLabel.setText ({}, juce::dontSendNotification);
+    updateResultInfo();
     summary.setText (res ? juce::String (res->summary) : juce::String(), juce::dontSendNotification);
     summary.setColour (juce::Label::textColourId, text);
     dragHandle.enabled = proc.hasResult();
@@ -645,6 +699,14 @@ void VoxEditor::refreshAll()
     resultView.repaint();
     dragHandle.repaint();
     updateBpm();
+}
+
+void VoxEditor::updateResultInfo()
+{
+    const auto res = proc.getResult();
+    lastRendering = proc.isRendering();
+    resultView.info = lastRendering ? juce::String ("RENDERING...") : (res ? juce::String (res->summary) : juce::String());
+    resultView.repaint();
 }
 
 void VoxEditor::updateBpm()
@@ -691,6 +753,7 @@ void VoxEditor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifi
 void VoxEditor::timerCallback()
 {
     updateBpm();
+    if (proc.isRendering() != lastRendering) updateResultInfo();
     const double ph = proc.getPreviewPosition();
     if (ph != resultView.playhead) { resultView.playhead = ph; resultView.repaint(); }
     const bool prev = proc.isPreviewing();

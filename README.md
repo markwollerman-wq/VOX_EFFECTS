@@ -1,6 +1,6 @@
-# VOX Effects (WOLLER): v1.1.0
+# VOX Effects (WOLLER): v1.2.0
 
-Drop in a vocal, switch on any mix of 15 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
+Drop in a vocal, set its key, switch on any mix of 18 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
 ![VOX Effects](screenshot.png)
 
@@ -9,31 +9,37 @@ Drop in a vocal, switch on any mix of 15 effects, press **Generate**, preview it
 1. Put **VOX Effects** on an audio track (**Plug-Ins → WOLLER → VOX Effects**). The track's own audio passes through untouched.
 2. Drag a vocal onto the **SOURCE** box (from Ableton or Finder), or click **BROWSE**. It accepts WAV, AIFF, FLAC, MP3 or OGG, up to 60 seconds.
 3. Pick a **LENGTH**: Original, 1/2 bar, 1 bar, 2 bars, 4 bars or 8 bars.
-4. **Click the light** on an effect to switch it on. **Click its name** to show its settings. Effects stack, and any mix works.
-5. Press **GENERATE**. After that, the result updates by itself whenever you change something. Press GENERATE again for a new variation (a new Shuffle order and new Stutter hits).
-6. **PREVIEW** plays the result through the track. **SAVE** writes a WAV to your User Library. Drag **DRAG TO ABLETON** (or the result waveform) onto a track.
+4. Optional: set the **KEY** (next to GENERATE) to shift the whole vocal −12 to +12 semitones. **NATURAL VOICE** (on by default) keeps the singer's character so it doesn't go chipmunk or monster. **NOTE** shows the main note the plugin hears and where it lands after the shift, for example `E3 -> G3`. On a single word that's a guide, not a guarantee.
+5. **Click the light** on an effect to switch it on. **Click its name** to show its settings. Effects stack, and any mix works.
+6. Press **GENERATE**. After that, the result updates by itself whenever you change something. It renders in the background, so the window never freezes, and the result box shows RENDERING... while it works. Press GENERATE again for a new variation (a new Shuffle order and new Stutter hits).
+7. **PREVIEW** plays the result through the track. **SAVE** writes a WAV to your User Library. Drag **DRAG TO ABLETON** (or the result waveform) onto a track.
 
 The plugin reads Ableton's tempo, so chops and the Lead In always fit your project. If you change the tempo, the result re-renders.
 
-## The 15 effects (they always run in this order)
+## The 18 effects (they always run in this order)
 
-| # | Effect | What it does | Settings |
-|---|---|---|---|
-| 1 | **Trim** | Cuts silence from the start and end of the root sample, before anything else. On by default. | Start, End, Sensitivity, Fade |
-| 2 | **Chop** | Equal time slices, each repeated to fill the Length (h,h,h,h e,e,e,e …). | 1/4, 1/8, 1/16, 1/32 |
-| 3 | **Shuffle** | Mixes up the slice order. Each Generate gives a new order. | Amount |
-| 4 | **Half/Dbl** | Half speed (doubles the length) or double speed (plays the pattern twice). | Speed, Style (keep pitch / tape) |
-| 5 | **Reverse** | Each slice backwards, or the whole result. | Each slice / Whole |
-| 6 | **Freeze** | Holds one tiny moment of the vocal as a long drone. | Position, Smoothness, Mix |
-| 7 | **Pitch** | Up or down in key, same length. Step makes each repeat climb (needs Chop). | Semitones, Step |
-| 8 | **Formant** | Deeper or squeakier voice without changing the note. | Shift |
-| 9 | **Harmony** | Adds an octave up/down, a fifth, or all three. | Layers, Mix |
-| 10 | **Stutter** | Quick retriggers. Ramp adds a roll into the end. | Rate, Amount, Ramp |
-| 11 | **Gate** | Rhythmic volume chops, locked to the beat. | Pattern, Depth |
-| 12 | **Robot** | Metallic, vocoder-like tone. | Tone, Mix |
-| 13 | **Shatter** | Distortion, bitcrush, a megaphone filter and a huge reverb/delay (the Crystal Castles–style sound). | Amount, Crush, Space, Mix |
-| 14 | **Lead In** | Swell (reverse reverb), Roll, or Both into the vocal, built from the processed vocal. It always snaps to the vocal's first transient, so there's no gap. | Style, Length, Reverb Size, Rise Curve, Source Size |
-| 15 | **Tape Stop** | Slows down and drops in pitch at the end. | Length, Curve |
+**Trim → Key → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Telephone → Shatter → Lead In → Tape Stop → Tail Out**
+
+| Effect | What it does | Settings |
+|---|---|---|
+| **Trim** | Cuts silence from the start and end of the root sample, before anything else. On by default. | Start, End, Sensitivity, Fade |
+| **Stretch** | Makes the vocal longer (or shorter). **Fit to Length** fills the LENGTH exactly; **Amount** stretches ×1.5 to ×8. It runs before Chop, so you can stretch first and then chop the slow version. | Mode, Amount, Style (Clean / Tape / Ambient), Smoothness |
+| **Chop** | Equal time slices, each repeated to fill the Length (h,h,h,h e,e,e,e …). | 1/4, 1/8, 1/16, 1/32 |
+| **Shuffle** | Mixes up the slice order. Each Generate gives a new order. | Amount |
+| **Speed** | Half (twice as long), or Double / Triple / Quad (the pattern plays 2 / 3 / 4 times in the same length). | Speed, Style (keep pitch / tape) |
+| **Reverse** | Each slice backwards, or the whole result. | Each slice / Whole |
+| **Freeze** | Holds one tiny moment of the vocal as a long drone. | Position, Smoothness, Mix |
+| **Pitch** | Up or down in key, same length. Step makes each repeat climb (needs Chop). | Semitones, Step |
+| **Formant** | Deeper or squeakier voice without changing the note. | Shift |
+| **Harmony** | Adds an octave up/down, a fifth, or all three. | Layers, Mix |
+| **Stutter** | Quick retriggers. Ramp adds a roll into the end. | Rate, Amount, Ramp |
+| **Gate** | Rhythmic volume chops, locked to the beat. | Pattern, Depth |
+| **Robot** | Metallic, vocoder-like tone. | Tone, Mix |
+| **Telephone** | Phone or radio speaker. Landline is the classic thin sound, Cell is crunchy with dropouts, Walkie-talkie is harsh with a squelch at the start and end, and Old radio is warm and muffled with crackle. | Type, Drive, Noise, Mix |
+| **Shatter** | Distortion, bitcrush, a megaphone filter and a huge reverb/delay (the Crystal Castles–style sound). | Amount, Crush, Space, Mix |
+| **Lead In** | Swell (reverse reverb), Roll, or Both into the vocal, built from the processed vocal. It always snaps to the vocal's first transient, so there's no gap. | Style, Length, Reverb Size, Rise Curve, Source Size |
+| **Tape Stop** | Slows down and drops in pitch at the end. | Length, Curve |
+| **Tail Out** | Echo or reverb ringing out after the vocal. It adds 1 beat to 4 bars and always fades fully to silence. **Last word** throws only the final word or slice into the echo, like a DJ echo-out; **Whole vocal** puts it on everything. | Style, Tail Length, Echo Time, Feedback, Size, Darken, Feed |
 
 **Lead In and bar lines:** the lead-in is always padded to whole bars, so the vocal hits exactly on a bar line. The white **VOCAL** line on the result shows where, and the file name says it too, for example `hello_VOX_shatter-leadin_vocal-at-bar3.wav`. In Ableton, drop the clip that many bars before where the vocal should land.
 
@@ -43,7 +49,7 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 
 ## Recipes
 
-A recipe saves which effects are on, all their settings and the Length. It doesn't save audio, so a recipe works on any vocal. Use **SAVE RECIPE** to save one and the **RECIPES** menu to load one. Recipes are stored in `~/Music/WOLLER/VOX Effects/Recipes`, so they show up in every project.
+A recipe saves which effects are on, all their settings, the Length and the Key. It doesn't save audio, so a recipe works on any vocal. Use **SAVE RECIPE** to save one and the **RECIPES** menu to load one. Recipes are stored in `~/Music/WOLLER/VOX Effects/Recipes`, so they show up in every project.
 
 Starter recipes: **Crystal Riser**, **Glitch Hello**, **Backwards Ghost** and **Tape Drop**.
 
@@ -81,6 +87,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.2.0:** New effects Stretch, Telephone and Tail Out. Half/Dbl became Speed, with Triple and Quad added. A KEY control with Natural voice and note display sits next to Generate. Smoother pitch and time processing (WSOLA) for Key, Pitch, Harmony, Stretch and Speed. Rendering moved to a background thread. The effects grid is now 6 × 3.
 - **v1.1.0:** Trim sensitivity now goes up to −3 dB (it was −20 dB), so loud breaths and noise before the vocal can be removed. Added the 8 bars length. The version number now shows next to WOLLER.
 - **v1.0.0:** First release with 15 effects, recipes, Save and drag-out.
 

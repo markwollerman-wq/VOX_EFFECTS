@@ -31,7 +31,7 @@ public:
     int markerSample = -1;                // result: red line where the vocal hits
     double playhead = -1.0;
     bool showBars = false, dropHover = false;
-    juce::String emptyText, title;
+    juce::String emptyText, title, info;   // info: shown top-right
     std::function<void (const juce::MouseEvent&)> onDrag;
     void paint (juce::Graphics&) override;
     void mouseDrag (const juce::MouseEvent& e) override { if (onDrag) onDrag (e); }
@@ -102,7 +102,7 @@ private:
     juce::OwnedArray<juce::TextButton> lengthBtns;
     WaveView sourceView, resultView;
     juce::OwnedArray<EffectTile> tiles;
-    int selected = 12;   // Shatter
+    int selected = 14;   // Shatter
 
     struct ParamCtl
     {
@@ -115,6 +115,11 @@ private:
     juce::Rectangle<int> settingsArea, sourceArea;
 
     juce::TextButton generateBtn { "GENERATE" }, resetBtn { "RESET ALL" }, previewBtn { "PREVIEW" }, saveBtn { "SAVE" };
+    juce::Label keyLabel, noteLabel;
+    juce::Slider keySlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+    juce::TextButton naturalBtn { "NATURAL VOICE" };
+    bool lastRendering = false;
+    void updateResultInfo();
     DragHandle dragHandle;
     std::unique_ptr<juce::FileChooser> chooser;
     bool updatingUi = false, statusIsError = false;

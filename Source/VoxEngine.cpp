@@ -205,18 +205,6 @@ double divToSamples (int divIdx, double spb)   // 0:1/4 1:1/8 2:1/16 3:1/32
     return spb * d[std::clamp (divIdx, 0, 3)];
 }
 
-int stepIndexAt (const std::vector<Step>& steps, double t)
-{
-    if (steps.empty()) return -1;
-    int lo = 0, hi = (int) steps.size() - 1;
-    while (lo < hi)
-    {
-        const int mid = (lo + hi + 1) / 2;
-        if (steps[(size_t) mid].start <= t) lo = mid; else hi = mid - 1;
-    }
-    return lo;
-}
-
 std::vector<int> shuffledOrder (int n, double amount, std::mt19937& rng)
 {
     std::vector<int> order ((size_t) n);
@@ -244,13 +232,244 @@ int firstLoud (const Audio& a, float rel)
 }
 
 // Pitch shift that keeps length; semitones may change over time (per step).
-void pitchShift (Audio& a, double sr, const std::function<double (double)>& semisAt)
+// WSOLA time-stretch (keeps pitch). Each new grain is nudged (within +/-6 ms) to the spot whose waveform best
+// lines up with the previous grain, so the result stays smooth instead of grainy. Works on both channels with
+// the same grain positions so the stereo image doesn't smear. stretch = output length / input length.
+Audio wsola (const Audio& in, double sr, double stretch, double grainSec = 0.030)
 {
-    const int grain = (int) (sr * 0.040);
-    for (auto& c : a.ch)
-        c = granular (c, (int) c.size(), grain, [] (double t) { return t; },
-                      [&] (double t) { return std::pow (2.0, semisAt (t) / 12.0); });
+    const int N = std::max (128, ((int) (sr * grainSec)) & ~1), Ho = N / 2, tol = std::max (8, (int) (sr * 0.006));
+    const int pad = N;
+    const int nIn = in.size() + 2 * pad;
+    std::vector<float> x[2], mono ((size_t) nIn, 0.0f);
+    for (int c = 0; c < 2; ++c)
+    {
+        x[c].assign ((size_t) nIn, 0.0f);
+        std::copy (in.ch[c].begin(), in.ch[c].end(), x[c].begin() + pad);
+    }
+    for (int i = 0; i < nIn; ++i) mono[(size_t) i] = 0.5f * (x[0][(size_t) i] + x[1][(size_t) i]);
+    const int outFull = (int) std::round (nIn * stretch);
+    std::vector<float> y[2] = { std::vector<float> ((size_t) outFull + N, 0.0f), std::vector<float> ((size_t) outFull + N, 0.0f) };
+    std::vector<float> w ((size_t) N);
+    for (int i = 0; i < N; ++i) w[(size_t) i] = (float) (0.5 - 0.5 * std::cos (2.0 * kPi * i / N));   // periodic Hann: 50% overlap sums to 1
+    auto at = [&] (int i) { return i >= 0 && i < nIn ? mono[(size_t) i] : 0.0f; };
+    int prev = 0;
+    for (int k = 0; k * Ho < outFull; ++k)
+    {
+        const int nominal = (int) std::round (k * Ho / stretch);
+        int pos = nominal;
+        if (k > 0)
+        {
+            const int target = prev + Ho;   // where the previous grain would naturally continue
+            // coarse search every 3 samples, then refine around the best spot
+            auto score = [&] (int cand) {
+                double sc = 0.0;
+                if (target >= 0 && cand >= 0 && target + N < nIn && cand + N < nIn)
+                    for (int i = 0; i < N; i += 4) sc += (double) mono[(size_t) (target + i)] * mono[(size_t) (cand + i)];
+                else
+                    for (int i = 0; i < N; i += 4) sc += (double) at (target + i) * at (cand + i);
+                return sc;
+            };
+            double best = -1e30;
+            for (int d = -tol; d <= tol; d += 3)
+            {
+                const double sc = score (nominal + d);
+                if (sc > best) { best = sc; pos = nominal + d; }
+            }
+            const int c0 = pos;
+            for (int d = -2; d <= 2; ++d)
+            {
+                if (d == 0) continue;
+                const double sc = score (c0 + d);
+                if (sc > best) { best = sc; pos = c0 + d; }
+            }
+        }
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < N; ++i)
+            {
+                const int src = pos + i, dst = k * Ho + i;
+                if (src >= 0 && src < nIn && dst < outFull + N) y[c][(size_t) dst] += x[c][(size_t) src] * w[(size_t) i];
+            }
+        prev = pos;
+    }
+    Audio out;
+    const int padOut = (int) std::round (pad * stretch), len = (int) std::round (in.size() * stretch);
+    out.resize (len);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < len; ++i) out.ch[c][(size_t) i] = padOut + i < (int) y[c].size() ? y[c][(size_t) (padOut + i)] : 0.0f;
+    return out;
 }
+
+// Pitch shift that keeps the length: stretch by the ratio, then play back faster/slower by the same ratio.
+void pitchShift (Audio& a, double sr, double semis)
+{
+    if (std::abs (semis) < 1e-6 || a.size() < 32) return;
+    const double r = std::pow (2.0, semis / 12.0);
+    const Audio st = wsola (a, sr, r);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < a.size(); ++i) a.ch[c][(size_t) i] = sampleAt (st.ch[c], i * r);
+}
+
+// Same, for one section [start, start+len) only (used by Pitch Step on chop slices).
+void pitchShiftSection (Audio& a, double sr, int start, int len, double semis)
+{
+    len = std::min (len, a.size() - start);
+    if (len < 32 || std::abs (semis) < 1e-6) return;
+    Audio part;
+    part.resize (len);
+    for (int c = 0; c < 2; ++c) std::copy (a.ch[c].begin() + start, a.ch[c].begin() + start + len, part.ch[c].begin());
+    pitchShift (part, sr, semis);
+    for (int c = 0; c < 2; ++c)
+    {
+        std::copy (part.ch[c].begin(), part.ch[c].end(), a.ch[c].begin() + start);
+        fadeEdges (a.ch[c], start, len, std::max (8, (int) (sr * 0.001)), std::max (8, (int) (sr * 0.0015)));
+    }
+}
+
+// Moves the formants (voice character) by semis without changing the note.
+void formantShift (std::vector<float>& c, double sr, double semis)
+{
+    const double f = std::pow (2.0, semis / 12.0);
+    const int N = sr > 50000.0 ? 2048 : 1024, H = N / 4, lifter = std::max (8, N / 40);
+    c = stftProcess (c, N, H, [&] (std::vector<cpx>& X) {
+        const int half = N / 2;
+        std::vector<cpx> cep ((size_t) N);
+        for (int k = 0; k < N; ++k) cep[(size_t) k] = cpx (std::log (std::abs (X[(size_t) k]) + 1e-6f), 0.0f);
+        fft (cep, true);
+        for (int k = lifter; k <= N - lifter; ++k) cep[(size_t) k] = 0.0f;
+        fft (cep, false);
+        std::vector<float> env ((size_t) half + 1);
+        for (int k = 0; k <= half; ++k) env[(size_t) k] = cep[(size_t) k].real();
+        for (int k = 0; k <= half; ++k)
+        {
+            const double srcK = k / f;
+            const int k0 = (int) srcK;
+            const float fr = (float) (srcK - k0);
+            const float newEnv = k0 + 1 <= half ? env[(size_t) k0] + fr * (env[(size_t) k0 + 1] - env[(size_t) k0]) : env[(size_t) half] - 4.0f;
+            const float gain = std::exp (std::clamp (newEnv - env[(size_t) k], -8.0f, 4.0f));
+            X[(size_t) k] *= gain;
+            if (k > 0 && k < half) X[(size_t) (N - k)] = std::conj (X[(size_t) k]);
+        }
+    });
+}
+
+// Extreme, smeared stretch: keeps each moment's spectrum but randomises the phases (dreamy pad sound).
+std::vector<float> ambientStretch (const std::vector<float>& in, int outLen, double factor, int N, std::mt19937& rng)
+{
+    const int H = N / 4;
+    std::vector<float> out ((size_t) outLen, 0.0f), norm ((size_t) outLen, 0.0f);
+    const auto w = hann (N);
+    std::uniform_real_distribution<float> ph (0.0f, (float) (2.0 * kPi));
+    std::vector<cpx> buf ((size_t) N);
+    for (int pos = -N; pos < outLen; pos += H)
+    {
+        const int inStart = (int) ((pos + N / 2) / factor) - N / 2;
+        for (int i = 0; i < N; ++i)
+        {
+            const int idx = inStart + i;
+            buf[(size_t) i] = cpx (idx >= 0 && idx < (int) in.size() ? in[(size_t) idx] * w[(size_t) i] : 0.0f, 0.0f);
+        }
+        fft (buf, false);
+        buf[0] = std::abs (buf[0]);
+        buf[(size_t) N / 2] = std::abs (buf[(size_t) N / 2]);
+        for (int k = 1; k < N / 2; ++k)
+        {
+            buf[(size_t) k] = std::polar (std::abs (buf[(size_t) k]), ph (rng));
+            buf[(size_t) (N - k)] = std::conj (buf[(size_t) k]);
+        }
+        fft (buf, true);
+        for (int i = 0; i < N; ++i)
+        {
+            const int o = pos + i;
+            if (o < 0 || o >= outLen) continue;
+            out[(size_t) o] += buf[(size_t) i].real() * w[(size_t) i];
+            norm[(size_t) o] += w[(size_t) i] * w[(size_t) i];
+        }
+    }
+    for (int i = 0; i < outLen; ++i) out[(size_t) i] = norm[(size_t) i] > 1e-3f ? out[(size_t) i] / norm[(size_t) i] : 0.0f;
+    // keep the same loudness as the input
+    double e1 = 1e-12, e2 = 1e-12;
+    for (float x : in) e1 += (double) x * x;
+    for (float x : out) e2 += (double) x * x;
+    const float g = (float) std::min (8.0, std::sqrt ((e1 / std::max<size_t> (1, in.size())) / (e2 / std::max (1, outLen))));
+    for (auto& x : out) x *= g;
+    return out;
+}
+
+struct OnePole   // simple low-pass, used to darken echoes
+{
+    float a = 1.0f, y = 0.0f;
+    void set (double fc, double sr) { a = (float) (1.0 - std::exp (-2.0 * kPi * fc / sr)); }
+    float process (float x) { y += a * (x - y); return y; }
+};
+} // namespace
+
+int detectNote (const Audio& in, double srIn)
+{
+    // analyse at half rate above 32 kHz: 4x less work, plenty of resolution for voice pitch
+    const int dec = srIn > 32000.0 ? 2 : 1;
+    const double sr = srIn / dec;
+    Audio a;
+    a.resize (in.size() / dec);
+    for (int i = 0; i < a.size(); ++i)
+        for (int c = 0; c < 2; ++c)
+        {
+            float acc = 0.0f;
+            for (int j = 0; j < dec; ++j) acc += in.ch[c][(size_t) (i * dec + j)];
+            a.ch[c][(size_t) i] = acc / dec;
+        }
+    const int n = a.size();
+    const int N = (int) (sr * 0.046), minLag = (int) (sr / 1000.0), maxLag = (int) (sr / 70.0);
+    if (n < N + maxLag) return -1;
+    std::vector<float> m ((size_t) n);
+    for (int i = 0; i < n; ++i) m[(size_t) i] = 0.5f * (a.ch[0][(size_t) i] + a.ch[1][(size_t) i]);
+    const int hop = N / 2, frames = (n - N - maxLag) / hop + 1;
+    std::vector<double> fr ((size_t) frames);
+    double maxE = 0.0;
+    for (int f = 0; f < frames; ++f)
+    {
+        double e = 0;
+        for (int i = 0; i < N; ++i) e += (double) m[(size_t) (f * hop + i)] * m[(size_t) (f * hop + i)];
+        fr[(size_t) f] = e;
+        maxE = std::max (maxE, e);
+    }
+    std::vector<double> notes;
+    const int stride = std::max (1, frames / 120);   // analyse at most ~120 frames
+    std::vector<double> d ((size_t) maxLag + 1);
+    for (int f = 0; f < frames; f += stride)
+    {
+        if (fr[(size_t) f] < maxE * 0.1) continue;
+        const float* x = m.data() + f * hop;
+        // YIN: cumulative mean normalised difference
+        double run = 0.0;
+        int best = -1;
+        for (int tau = 1; tau <= maxLag; ++tau)
+        {
+            double sum = 0;
+            for (int i = 0; i < N; ++i) { const double df = x[i] - x[i + tau]; sum += df * df; }
+            run += sum;
+            d[(size_t) tau] = run > 0 ? sum * tau / run : 1.0;
+        }
+        for (int tau = minLag; tau < maxLag; ++tau)
+            if (d[(size_t) tau] < 0.15)
+            {
+                while (tau + 1 < maxLag && d[(size_t) tau + 1] < d[(size_t) tau]) ++tau;
+                best = tau;
+                break;
+            }
+        if (best < 0) continue;
+        // parabolic refinement
+        double t = best;
+        const double y0 = d[(size_t) best - 1], y1 = d[(size_t) best], y2 = d[(size_t) best + 1], den = y0 - 2 * y1 + y2;
+        if (std::abs (den) > 1e-12) t += 0.5 * (y0 - y2) / den;
+        notes.push_back (69.0 + 12.0 * std::log2 ((sr / t) / 440.0));
+    }
+    if (notes.size() < 3) return -1;
+    std::nth_element (notes.begin(), notes.begin() + (long) notes.size() / 2, notes.end());
+    return (int) std::lround (notes[notes.size() / 2]);
+}
+
+namespace
+{
 } // namespace
 
 float Audio::peak() const { return Audio_peak (*this); }
@@ -325,6 +544,68 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     {
         const int fo = (int) (sr * s.get ("trim.fade") / 1000.0);
         for (auto& c : a.ch) fadeEdges (c, 0, a.size(), (int) (sr * 0.0005), fo);
+    }
+
+    // ---------------- KEY (global, right after Trim) ----------------
+    R.detectedMidi = detectNote (a, sr);
+    const int keySemis = (int) std::lround (std::clamp (s.get ("key"), -12.0, 12.0));
+    R.keyShift = keySemis;
+    if (keySemis != 0)
+    {
+        pitchShift (a, sr, (double) keySemis);
+        if (s.geti ("key.natural") == 1)
+            for (auto& c : a.ch) formantShift (c, sr, -keySemis);   // keep the same voice character
+        char b[16];
+        std::snprintf (b, sizeof (b), "key%+d", keySemis);
+        tags.push_back (b);
+    }
+
+    // ---------------- STRETCH ----------------
+    if (s.on ("stretch"))
+    {
+        const int n0 = a.size();
+        double factor;
+        if (s.geti ("stretch.mode") == 0)   // Fit to Length
+        {
+            static const double lb[6] = { 0.0, 0.5, 1.0, 2.0, 4.0, 8.0 };
+            const int li = std::clamp (s.geti ("length"), 0, 5);
+            const double tgt = li == 0 ? std::max (1.0, std::round (n0 / spb)) * spb : lb[li] * bar;
+            factor = tgt / n0;
+        }
+        else
+        {
+            static const double am[5] = { 1.5, 2.0, 3.0, 4.0, 8.0 };
+            factor = am[std::clamp (s.geti ("stretch.amount"), 0, 4)];
+        }
+        factor = std::clamp (factor, 0.25, 32.0);
+        const int outLen = std::max (16, (int) std::round (n0 * factor));
+        const int style = s.geti ("stretch.style");
+        const double sm = s.get ("stretch.smooth") / 100.0;
+        const Audio clean = style == 0 ? wsola (a, sr, factor, 0.020 + 0.050 * sm) : Audio();
+        for (int ci = 0; ci < 2; ++ci)
+        {
+            auto& c = a.ch[ci];
+            std::vector<float> o;
+            if (style == 1)   // Tape: slower and lower, like a slowed record
+            {
+                o.assign ((size_t) outLen, 0.0f);
+                for (int i = 0; i < outLen; ++i) o[(size_t) i] = sampleAt (c, i / factor);
+            }
+            else if (style == 0)   // Clean: keeps the pitch
+            {
+                o = clean.ch[ci];
+                o.resize ((size_t) outLen, 0.0f);
+            }
+            else   // Ambient
+            {
+                int N = 1024;
+                while (N < sr * (0.08 + 0.25 * sm)) N *= 2;
+                o = ambientStretch (c, outLen, factor, N, rng);
+            }
+            fadeEdges (o, 0, outLen, style == 2 ? (int) (sr * 0.04) : (int) (sr * 0.0005), (int) (sr * 0.01));
+            c = std::move (o);
+        }
+        tags.push_back ("stretch");
     }
     const int L = a.size();
 
@@ -417,38 +698,51 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         a = std::move (out);
     }
 
-    // ---------------- 4. HALF / DOUBLE ----------------
+    // ---------------- 4. SPEED (half / double / triple / quad) ----------------
     if (s.on ("halfdbl"))
     {
-        const bool half = s.geti ("halfdbl.mode") == 0, tape = s.geti ("halfdbl.style") == 1;
-        const double speed = half ? 0.5 : 2.0;
-        const int n = a.size(), outLen = half ? n * 2 : n;
-        for (auto& c : a.ch)
+        static const double speeds[4] = { 0.5, 2.0, 3.0, 4.0 };
+        static const char* names[4] = { "half", "double", "triple", "quad" };
+        const int mode = std::clamp (s.geti ("halfdbl.mode"), 0, 3);
+        const double speed = speeds[mode];
+        const bool tape = s.geti ("halfdbl.style") == 1;
+        const int n = a.size();
+        const int stretchedLen = std::max (1, (int) std::round (n / speed));
+        const int outLen = mode == 0 ? stretchedLen : n;
+        const Audio kept = tape ? Audio() : wsola (a, sr, 1.0 / speed, speed > 1.0 ? 0.025 / std::sqrt (speed) : 0.030);
+        for (int ci = 0; ci < 2; ++ci)
         {
+            auto& c = a.ch[ci];
             std::vector<float> o;
-            const int stretchedLen = half ? n * 2 : n / 2;
             if (tape)
             {
                 o.assign ((size_t) stretchedLen, 0.0f);
                 for (int i = 0; i < stretchedLen; ++i) o[(size_t) i] = sampleAt (c, i * speed);
             }
             else
-                o = granular (c, stretchedLen, (int) (sr * 0.050), [speed] (double t) { return t * speed; }, [] (double) { return 1.0; });
-            if (! half)   // double speed plays the pattern twice to keep the length
+            {
+                o = kept.ch[ci];
+                o.resize ((size_t) stretchedLen, 0.0f);
+            }
+            if (mode > 0)   // faster speeds repeat the pattern to keep the length
             {
                 o.resize ((size_t) outLen, 0.0f);
-                for (int i = stretchedLen; i < outLen; ++i) o[(size_t) i] = o[(size_t) (i - stretchedLen)];
+                for (int i = stretchedLen; i < outLen; ++i) o[(size_t) i] = o[(size_t) (i % stretchedLen)];
             }
             c = std::move (o);
         }
         std::vector<Step> ns;
-        if (half)
+        if (mode == 0)
             for (auto st : steps) ns.push_back ({ st.start * 2, st.len * 2, st.slice, st.rep });
         else
-            for (int pass = 0; pass < 2; ++pass)
-                for (auto st : steps) ns.push_back ({ st.start / 2 + pass * (n / 2), std::max (1, st.len / 2), st.slice, st.rep });
+            for (int pass = 0; pass < (int) speed; ++pass)
+                for (auto st : steps)
+                {
+                    const int ss = (int) std::round (st.start / speed) + pass * stretchedLen;
+                    if (ss < outLen) ns.push_back ({ ss, std::max (1, std::min ((int) std::round (st.len / speed), outLen - ss)), st.slice, st.rep });
+                }
         steps = ns;
-        tags.push_back (half ? "half" : "double");
+        tags.push_back (names[mode]);
     }
 
     // ---------------- 5. REVERSE ----------------
@@ -506,15 +800,12 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     if (s.on ("pitch"))
     {
         const double semis = std::round (s.get ("pitch.semis")), step = std::round (s.get ("pitch.step"));
-        if (semis != 0.0 || step != 0.0)
+        if (chopOn && step != 0.0)
         {
-            const bool useStep = chopOn && step != 0.0;
-            pitchShift (a, sr, [&] (double t) {
-                if (! useStep) return semis;
-                const int si = stepIndexAt (steps, t);
-                return semis + step * (si >= 0 ? steps[(size_t) si].rep : 0);
-            });
+            for (auto& st : steps) pitchShiftSection (a, sr, st.start, st.len, semis + step * st.rep);
         }
+        else
+            pitchShift (a, sr, semis);
         char b[32];
         std::snprintf (b, sizeof (b), "pitch%+d", (int) semis);
         tags.push_back (b);
@@ -523,34 +814,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     // ---------------- 8. FORMANT ----------------
     if (s.on ("formant"))
     {
-        const double f = std::pow (2.0, s.get ("formant.amount") / 12.0);
-        const int N = sr > 50000.0 ? 2048 : 1024, H = N / 4, lifter = std::max (8, N / 40);
-        for (auto& c : a.ch)
-            c = stftProcess (c, N, H, [&] (std::vector<cpx>& X) {
-                const int half = N / 2;
-                std::vector<cpx> cep ((size_t) N);
-                std::vector<float> logMag ((size_t) N);
-                for (int k = 0; k < N; ++k)
-                {
-                    logMag[(size_t) k] = std::log (std::abs (X[(size_t) k]) + 1e-6f);
-                    cep[(size_t) k] = cpx (logMag[(size_t) k], 0.0f);
-                }
-                fft (cep, true);
-                for (int k = lifter; k <= N - lifter; ++k) cep[(size_t) k] = 0.0f;
-                fft (cep, false);
-                std::vector<float> env ((size_t) half + 1);
-                for (int k = 0; k <= half; ++k) env[(size_t) k] = cep[(size_t) k].real();
-                for (int k = 0; k <= half; ++k)
-                {
-                    const double srcK = k / f;
-                    const int k0 = (int) srcK;
-                    const float fr = (float) (srcK - k0);
-                    const float newEnv = k0 + 1 <= half ? env[(size_t) k0] + fr * (env[(size_t) k0 + 1] - env[(size_t) k0]) : env[(size_t) half] - 4.0f;
-                    const float gain = std::exp (std::clamp (newEnv - env[(size_t) k], -8.0f, 4.0f));
-                    X[(size_t) k] *= gain;
-                    if (k > 0 && k < half) X[(size_t) (N - k)] = std::conj (X[(size_t) k]);
-                }
-            });
+        for (auto& c : a.ch) formantShift (c, sr, s.get ("formant.amount"));
         tags.push_back ("formant");
     }
 
@@ -566,7 +830,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         {
             Audio lay = a;
             const double st = layers[li];
-            pitchShift (lay, sr, [st] (double) { return st; });
+            pitchShift (lay, sr, st);
             const float gl = li % 2 == 0 ? 0.85f : 0.55f, gr = li % 2 == 0 ? 0.55f : 0.85f;
             const int delay = (int) (sr * 0.008 * (li + 1));   // tiny offsets widen the layers
             for (int i = 0; i < a.size(); ++i)
@@ -677,6 +941,99 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
             for (size_t i = 0; i < c.size(); ++i) c[i] = (float) (c[i] * (1.0 - mix) + rb[i] * gm * mix);
         }
         tags.push_back ("robot");
+    }
+
+    // ---------------- TELEPHONE ----------------
+    if (s.on ("telephone"))
+    {
+        const int type = std::clamp (s.geti ("telephone.type"), 0, 3);   // landline, cell, walkie, old radio
+        const double drive = s.get ("telephone.drive") / 100.0, noise = s.get ("telephone.noise") / 100.0, mix = s.get ("telephone.mix") / 100.0;
+        static const double hpF[4] = { 300.0, 400.0, 500.0, 220.0 }, lpF[4] = { 3400.0, 3000.0, 2700.0, 2400.0 }, driveMax[4] = { 8.0, 14.0, 30.0, 5.0 };
+        const Audio dry = a;
+        const int n = a.size();
+        std::normal_distribution<float> gauss (0.0f, 1.0f);
+
+        // Cell: short dropouts, more of them with more Noise
+        std::vector<float> mask ((size_t) n, 1.0f);
+        if (type == 1)
+        {
+            const int stepLen = (int) (sr * 0.2);
+            for (int p = 0; p < n; p += stepLen)
+                if (uni (rng) < 0.15 + 0.5 * noise)
+                {
+                    const int gs = p + (int) (uni (rng) * stepLen * 0.5), gl = (int) (sr * (0.015 + 0.045 * uni (rng)));
+                    const int ramp = (int) (sr * 0.002);
+                    for (int i = 0; i < gl + 2 * ramp && gs + i < n; ++i)
+                    {
+                        const float g = i < ramp ? 1.0f - (float) i / ramp : (i >= gl + ramp ? (float) (i - gl - ramp) / ramp : 0.0f);
+                        mask[(size_t) (gs + i)] = std::min (mask[(size_t) (gs + i)], g);
+                    }
+                }
+        }
+        double eIn = 1e-9, eOut = 1e-9;
+        const double g = 1.0 + drive * driveMax[type];
+        for (int c = 0; c < 2; ++c)
+        {
+            Biquad hp1, hp2, lp1, lp2;
+            hp1.set (true, hpF[type], 0.7, sr); hp2.set (true, hpF[type], 0.7, sr);
+            lp1.set (false, lpF[type], 0.8, sr); lp2.set (false, lpF[type], 0.8, sr);
+            const int hold = type == 1 ? std::max (1, (int) (sr / 8000.0)) : 1;
+            float held = 0.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                float x = dry.ch[c][(size_t) i];
+                eIn += x * x;
+                x = hp2.process (hp1.process (x));
+                x = (float) std::tanh (x * g);
+                if (type == 1)   // cheap digital codec: low sample rate + few bits
+                {
+                    if (i % hold == 0) held = std::round (x * 48.0f) / 48.0f;
+                    x = held;
+                }
+                x = lp2.process (lp1.process (x)) * mask[(size_t) i];
+                eOut += x * x;
+                a.ch[c][(size_t) i] = x;
+            }
+        }
+        const float comp = (float) std::clamp (std::sqrt (eIn / eOut), 0.05, 20.0);
+        const float rms = (float) std::sqrt (eIn / (2.0 * std::max (1, n)));
+        for (int c = 0; c < 2; ++c)
+        {
+            Biquad nh, nl;
+            nh.set (true, hpF[type], 0.7, sr);
+            nl.set (false, type == 3 ? 2000.0 : lpF[type], 0.7, sr);
+            for (int i = 0; i < n; ++i)
+            {
+                float nz = nl.process (nh.process (gauss (rng)));
+                if (type == 0) nz = nz * 0.6f + 0.4f * (float) std::sin (2.0 * kPi * 50.0 * i / sr);   // line hum
+                if (type == 1) nz *= (uni (rng) < 0.02 ? 3.0f : 0.5f);                                  // digital crunch
+                if (type == 3 && uni (rng) < 0.0004) nz += (uni (rng) < 0.5 ? -1.0f : 1.0f) * 6.0f;     // crackle
+                a.ch[c][(size_t) i] = a.ch[c][(size_t) i] * comp + nz * (float) (noise * rms * (type == 2 ? 0.6 : 0.3));
+            }
+        }
+        if (type == 2)   // walkie-talkie squelch at the start and end of the vocal
+        {
+            int lastLoud = 0;
+            const float pk = dry.peak() * 0.05f;
+            for (int i = n - 1; i >= 0; --i) if (std::abs (dry.ch[0][(size_t) i]) > pk) { lastLoud = i; break; }
+            const int sq = (int) (sr * 0.07);
+            for (int at : { 0, std::min (n - sq, lastLoud + (int) (sr * 0.01)) })
+            {
+                if (at < 0) continue;
+                Biquad bh, bl;
+                bh.set (true, 900.0, 0.7, sr); bl.set (false, 3000.0, 0.7, sr);
+                for (int i = 0; i < sq && at + i < n; ++i)
+                {
+                    const float env = (float) std::exp (-4.0 * i / sq);
+                    const float nz = bl.process (bh.process (gauss (rng))) * env * rms * 2.5f;
+                    a.ch[0][(size_t) (at + i)] += nz;
+                    a.ch[1][(size_t) (at + i)] += nz;
+                }
+            }
+        }
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i) a.ch[c][(size_t) i] = (float) (dry.ch[c][(size_t) i] * (1.0 - mix) + a.ch[c][(size_t) i] * mix);
+        tags.push_back ("telephone");
     }
 
     // ---------------- 13. SHATTER ----------------
@@ -843,6 +1200,98 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         tags.push_back ("tapestop");
     }
 
+    // ---------------- TAIL OUT ----------------
+    if (s.on ("tailout"))
+    {
+        static const double tailBeats[5] = { 1.0, 2.0, 4.0, 8.0, 16.0 };
+        static const double echoBeats[4] = { 1.0, 0.5, 0.75, 2.0 / 3.0 };
+        const int style = std::clamp (s.geti ("tailout.style"), 0, 2);   // echo, reverb, both
+        const int tailLen = (int) std::round (spb * tailBeats[std::clamp (s.geti ("tailout.length"), 0, 4)]);
+        const double fb = 0.15 + 0.77 * s.get ("tailout.feedback") / 100.0, darken = s.get ("tailout.darken") / 100.0;
+        const bool lastWord = s.geti ("tailout.feed") == 1;
+        const int oldLen = a.size();
+        const float pk = std::max (1e-6f, a.peak());
+
+        // what goes into the echo / reverb
+        int ws = vocalStart, we = oldLen;
+        if (lastWord)
+        {
+            we = vocalStart;
+            for (int i = oldLen - 1; i >= vocalStart; --i)
+                if (std::abs (a.ch[0][(size_t) i]) > pk * 0.03f || std::abs (a.ch[1][(size_t) i]) > pk * 0.03f) { we = i + 1; break; }
+            if (chopOn && ! steps.empty() && vocalStart + steps.back().start < we)
+                ws = vocalStart + steps.back().start;   // the last chop slice
+            else
+            {
+                // walk back to the silence before the last word (gap of 40 ms or more)
+                const int win = std::max (16, (int) (sr * 0.01)), need = 4;
+                int quiet = 0;
+                ws = std::max (vocalStart, we - (int) spb);
+                for (int p = we - win; p >= std::max (vocalStart, we - (int) spb); p -= win)
+                {
+                    double e = 0;
+                    for (int i = 0; i < win; ++i) e = std::max (e, (double) std::abs (a.ch[0][(size_t) (p + i)]));
+                    quiet = e < pk * 0.02 ? quiet + 1 : 0;
+                    if (quiet >= need) { ws = p + need * win; break; }
+                }
+            }
+            ws = std::clamp (ws, vocalStart, std::max (vocalStart, we - (int) (spb / 8)));
+        }
+
+        Audio out;
+        out.resize (oldLen + tailLen);
+        for (int c = 0; c < 2; ++c) std::copy (a.ch[c].begin(), a.ch[c].end(), out.ch[c].begin());
+
+        const int dly = std::max (16, (int) std::round (spb * echoBeats[std::clamp (s.geti ("tailout.time"), 0, 3)]));
+        std::vector<float> dl0 ((size_t) dly, 0.0f), dl1 ((size_t) dly, 0.0f);
+        OnePole lp0, lp1;
+        const double fc = 12000.0 * std::pow (1200.0 / 12000.0, darken);
+        lp0.set (fc, sr); lp1.set (fc, sr);
+        Reverb rv (sr, 0.6 + 0.39 * s.get ("tailout.size") / 100.0, 0.15 + 0.6 * darken);
+        const float wetGain = lastWord ? 1.0f : 0.6f;
+        const int edge = (int) (sr * 0.004);
+        for (int i = 0; i < oldLen + tailLen; ++i)
+        {
+            float in0 = 0.0f, in1 = 0.0f;
+            if (i >= ws && i < we)
+            {
+                const float e = std::min ({ 1.0f, (float) (i - ws) / edge, (float) (we - 1 - i) / edge });
+                in0 = a.ch[0][(size_t) i] * e;
+                in1 = a.ch[1][(size_t) i] * e;
+            }
+            float w0 = 0.0f, w1 = 0.0f;
+            float e0 = 0.0f, e1 = 0.0f;
+            if (style != 1)   // ping-pong echo, darker on every repeat
+            {
+                const size_t di = (size_t) (i % dly);
+                e0 = dl0[di];
+                e1 = dl1[di];
+                dl0[di] = lp0.process (0.5f * (in0 + in1) + e1 * (float) fb);
+                dl1[di] = lp1.process (e0 * (float) fb);
+                w0 += e0 * (style == 2 ? 0.7f : 0.9f);
+                w1 += e1 * (style == 2 ? 0.7f : 0.9f);
+            }
+            if (style != 0)
+            {
+                const float rin = style == 2 ? 0.5f * (in0 + in1) + 0.5f * (e0 + e1) : in0 + in1;
+                w0 += rv.tick (0, rin) * (style == 2 ? 0.7f : 0.9f);
+                w1 += rv.tick (1, rin) * (style == 2 ? 0.7f : 0.9f);
+            }
+            out.ch[0][(size_t) i] += w0 * wetGain;
+            out.ch[1][(size_t) i] += w1 * wetGain;
+        }
+        // the tail always fades fully to silence by the end of the file
+        for (int i = 0; i < tailLen; ++i)
+        {
+            const double x = (double) i / tailLen;
+            const float gn = x < 0.35 ? 1.0f : (float) (0.5 + 0.5 * std::cos (kPi * (x - 0.35) / 0.65));
+            out.ch[0][(size_t) (oldLen + i)] *= gn;
+            out.ch[1][(size_t) (oldLen + i)] *= gn;
+        }
+        a = std::move (out);
+        tags.push_back ("tailout");
+    }
+
     // ---------------- safety: no NaNs, no clipping ----------------
     for (auto& c : a.ch)
         for (auto& x : c)
@@ -862,6 +1311,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
             std::snprintf (buf, sizeof (buf), "%.4g beat%s", beats, std::abs (beats - 1.0) < 0.01 ? "" : "s");
         R.summary = buf;
     }
+    if (s.on ("tailout")) R.summary += " + tail";
     if (leadOn) R.summary += " + lead in, vocal at bar " + std::to_string (leadBars + 1);
 
     for (size_t i = 0; i < tags.size(); ++i) R.tag += (i ? "-" : "") + tags[i];

@@ -30,11 +30,16 @@ struct RenderResult
     int trimStart = 0, trimEnd = 0;   // trimmed region in source samples (for the source display)
     std::string summary;       // "4 slices x 8 = 2 bars"
     std::string tag;           // "chop16-shatter-leadin" for file names
+    int detectedMidi = -1;     // main note of the vocal before Key shift (-1 = not sure)
+    int keyShift = 0;          // semitones applied by the KEY control
     bool ok = false;
 };
 
 // Renders the whole chain. Same source + settings + seed always gives the same result.
 RenderResult render (const Audio& source, double sampleRate, double bpm, const Settings& s, uint32_t seed);
+
+// Main note of a vocal as a MIDI number, or -1 when no clear pitch is found.
+int detectNote (const Audio& a, double sampleRate);
 
 // Helper used by the UI for the source display: where Trim would cut.
 void findTrim (const Audio& a, double sampleRate, double sensDb, bool doStart, bool doEnd, int& start, int& end);

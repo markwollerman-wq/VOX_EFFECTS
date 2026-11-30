@@ -13,6 +13,7 @@ VoxProcessor::VoxProcessor()
 
 VoxProcessor::~VoxProcessor()
 {
+    renderPool.removeAllJobs (true, 20000);
     stopTimer();
     settings.removeListener (this);
 }
@@ -100,23 +101,25 @@ bool VoxProcessor::loadFile (const juce::File& f, juce::String& error)
 
 void VoxProcessor::resampleSource()
 {
-    source = {};
+    source = nullptr;
     if (sourceOrig.getNumSamples() == 0) return;
+    auto out = std::make_shared<vox::Audio>();
     const double ratio = sourceOrigSr / renderSr;
     const int outLen = (int) std::ceil (sourceOrig.getNumSamples() / ratio);
-    source.resize (outLen);
+    out->resize (outLen);
     for (int c = 0; c < 2; ++c)
     {
         if (std::abs (ratio - 1.0) < 1e-9)
-            std::copy (sourceOrig.getReadPointer (c), sourceOrig.getReadPointer (c) + outLen, source.ch[c].begin());
+            std::copy (sourceOrig.getReadPointer (c), sourceOrig.getReadPointer (c) + outLen, out->ch[c].begin());
         else
         {
             juce::LagrangeInterpolator li;
             std::vector<float> padded ((size_t) sourceOrig.getNumSamples() + 8, 0.0f);
             std::copy (sourceOrig.getReadPointer (c), sourceOrig.getReadPointer (c) + sourceOrig.getNumSamples(), padded.begin());
-            li.process (ratio, padded.data(), source.ch[c].data(), outLen);
+            li.process (ratio, padded.data(), out->ch[c].data(), outLen);
         }
     }
+    source = out;
 }
 
 void VoxProcessor::prepareToPlay (double sampleRate, int)
@@ -134,19 +137,43 @@ void VoxProcessor::prepareToPlay (double sampleRate, int)
 }
 
 // ------------------------------------------------------------------ generate / preview
-void VoxProcessor::generate (bool newVariation)
+void VoxProcessor::generate (bool newVariation, bool synchronous)
 {
-    if (! hasSource()) return;
+    if (! hasSource() || source == nullptr) return;
     if (newVariation) seed = (uint32_t) juce::Random::getSystemRandom().nextInt (0x7fffffff) + 1u;
     renderedBpm = hostBpm.load();
-    auto r = std::make_shared<vox::RenderResult> (vox::render (source, renderSr, renderedBpm, currentSettings(), seed));
-    result = r;
     wantResult = true;
+    const int id = ++requestId;
+    auto src = source;
+    const double sr = renderSr, bpm = renderedBpm;
+    const auto st = currentSettings();
+    const uint32_t sd = seed;
+    if (synchronous)
+    {
+        publish (std::make_shared<vox::RenderResult> (vox::render (*src, sr, bpm, st, sd)), id);
+        return;
+    }
+    rendering = true;
+    sendChangeMessage();
+    renderPool.addJob ([this, src, sr, bpm, st, sd, id, safe = juce::WeakReference<VoxProcessor> (this)] {
+        if (id != requestId.load()) return;   // a newer request is already waiting: skip this one
+        std::shared_ptr<const vox::RenderResult> r = std::make_shared<vox::RenderResult> (vox::render (*src, sr, bpm, st, sd));
+        juce::MessageManager::callAsync ([safe, r, id] {
+            if (auto* p = safe.get()) p->publish (r, id);
+        });
+    });
+}
+
+void VoxProcessor::publish (std::shared_ptr<const vox::RenderResult> r, int id)
+{
+    if (id != requestId.load()) return;   // outdated
+    result = r;
     {
         const juce::SpinLock::ScopedLockType sl (playLock);
         playing = r;
         if (playPos.load() >= r->audio.size()) playPos = 0;
     }
+    rendering = false;
     sendChangeMessage();
 }
 
