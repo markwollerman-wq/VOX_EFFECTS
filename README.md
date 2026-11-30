@@ -1,4 +1,4 @@
-# VOX Effects (WOLLER): Phase 1
+# VOX Effects (WOLLER): v1.1.0
 
 Drop in a vocal, switch on any mix of 15 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
@@ -8,7 +8,7 @@ Drop in a vocal, switch on any mix of 15 effects, press **Generate**, preview it
 
 1. Put **VOX Effects** on an audio track (**Plug-Ins → WOLLER → VOX Effects**). The track's own audio passes through untouched.
 2. Drag a vocal onto the **SOURCE** box (from Ableton or Finder), or click **BROWSE**. It accepts WAV, AIFF, FLAC, MP3 or OGG, up to 60 seconds.
-3. Pick a **LENGTH**: Original, 1/2 bar, 1 bar, 2 bars or 4 bars.
+3. Pick a **LENGTH**: Original, 1/2 bar, 1 bar, 2 bars, 4 bars or 8 bars.
 4. **Click the light** on an effect to switch it on. **Click its name** to show its settings. Effects stack, and any mix works.
 5. Press **GENERATE**. After that, the result updates by itself whenever you change something. Press GENERATE again for a new variation (a new Shuffle order and new Stutter hits).
 6. **PREVIEW** plays the result through the track. **SAVE** writes a WAV to your User Library. Drag **DRAG TO ABLETON** (or the result waveform) onto a track.
@@ -36,6 +36,8 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 | 15 | **Tape Stop** | Slows down and drops in pitch at the end. | Length, Curve |
 
 **Lead In and bar lines:** the lead-in is always padded to whole bars, so the vocal hits exactly on a bar line. The white **VOCAL** line on the result shows where, and the file name says it too, for example `hello_VOX_shatter-leadin_vocal-at-bar3.wav`. In Ableton, drop the clip that many bars before where the vocal should land.
+
+**Trim sensitivity** goes from −70 dB to −3 dB, measured against the loudest part of the vocal. A number closer to 0 cuts more: around −45 dB removes only silence, around −20 dB removes quiet room noise, and −12 dB to −3 dB removes loud breaths or noise in front of the vocal. At those high settings, soft starts like "h" or "s" can get cut too, so watch the greyed-out area on the source waveform while you turn it. Sensitivity also applies to the End trim; switch End off if it cuts your tail.
 
 **Reset All** switches every effect off and returns every setting to its default. Your vocal stays loaded.
 
@@ -76,6 +78,11 @@ cmake --build build --config Release
 ```
 
 To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running `VoxTest out` checks loading, every Length/Chop combination, Lead In landing on the bar line, preview playback, file saving, recipes, Reset All, saving and reopening the set, and sample-rate changes, then saves screenshots. `Tools/EngineTest.cpp` tests the effects engine on its own.
+
+## Version history
+
+- **v1.1.0:** Trim sensitivity now goes up to −3 dB (it was −20 dB), so loud breaths and noise before the vocal can be removed. Added the 8 bars length. The version number now shows next to WOLLER.
+- **v1.0.0:** First release with 15 effects, recipes, Save and drag-out.
 
 ## Licence note
 

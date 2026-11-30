@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
-project(VoxEffects VERSION 1.0.0)
+project(VoxEffects VERSION 1.1.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -41,7 +41,8 @@ target_compile_definitions(VoxEffects PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    VOX_VERSION="${PROJECT_VERSION}")
 
 target_link_libraries(VoxEffects
     PRIVATE juce::juce_audio_utils juce::juce_audio_formats
@@ -54,6 +55,6 @@ if(VOX_BUILD_TESTS)
     juce_generate_juce_header(VoxTest)
     target_sources(VoxTest PRIVATE Tools/VoxTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/VoxEngine.cpp)
     target_include_directories(VoxTest PRIVATE Source)
-    target_compile_definitions(VoxTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="VOX Effects" VOX_TEST_BUILD=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_compile_definitions(VoxTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="VOX Effects" VOX_TEST_BUILD=1 JUCE_MODAL_LOOPS_PERMITTED=1 VOX_VERSION="${PROJECT_VERSION}")
     target_link_libraries(VoxTest PRIVATE juce::juce_audio_utils juce::juce_audio_formats juce::juce_recommended_config_flags)
 endif()

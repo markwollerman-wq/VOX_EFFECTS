@@ -397,7 +397,13 @@ void VoxEditor::paint (juce::Graphics& g)
     g.drawHorizontalLine (60, 0, (float) getWidth());
     g.setFont (boldFont (12.0f));
     g.setColour (red);
-    g.drawText ("WOLLER", 22, 10, 120, 14, juce::Justification::left);
+    g.drawText ("WOLLER", 22, 10, 70, 14, juce::Justification::left);
+#ifndef VOX_VERSION
+ #define VOX_VERSION "dev"
+#endif
+    g.setFont (boldFont (11.0f));
+    g.setColour (textDim);
+    g.drawText ("v" VOX_VERSION, 80, 10, 80, 14, juce::Justification::left);
     const juce::String title ("VOX EFFECTS");
     g.setFont (juce::Font (juce::FontOptions (28.0f, juce::Font::bold)).withExtraKerningFactor (0.08f));
     for (int i = 3; i >= 1; --i)

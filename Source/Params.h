@@ -40,7 +40,7 @@ inline const std::vector<EffectDef>& effects()
     static const std::vector<EffectDef> fx = {
         { "trim", "TRIM", { choice ("trim.start", "Start", { "Off", "On" }, 1),
                             choice ("trim.end", "End", { "Off", "On" }, 1),
-                            knob ("trim.sens", "Sensitivity", -70, -20, -45, " dB"),
+                            knob ("trim.sens", "Sensitivity", -70, -3, -45, " dB"),
                             knob ("trim.fade", "Fade", 1, 20, 4, " ms") } },
         { "chop", "CHOP", { choice ("chop.div", "Chop", { "1/4", "1/8", "1/16", "1/32" }, 2) } },
         { "shuffle", "SHUFFLE", { knob ("shuffle.amount", "Amount", 0, 100, 100, " %") } },
@@ -79,7 +79,7 @@ inline const std::vector<EffectDef>& effects()
 
 inline const std::vector<std::string>& lengthChoices()
 {
-    static const std::vector<std::string> c = { "Original", "1/2 bar", "1 bar", "2 bars", "4 bars" };
+    static const std::vector<std::string> c = { "Original", "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars" };
     return c;
 }
 

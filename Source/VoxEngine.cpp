@@ -329,8 +329,8 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     const int L = a.size();
 
     // ---------------- target length ----------------
-    const int lenIdx = s.geti ("length");
-    static const double lenBars[5] = { 0.0, 0.5, 1.0, 2.0, 4.0 };
+    const int lenIdx = std::clamp (s.geti ("length"), 0, 5);
+    static const double lenBars[6] = { 0.0, 0.5, 1.0, 2.0, 4.0, 8.0 };
     const bool chopOn = s.on ("chop");
     const int divIdx = s.geti ("chop.div");
     const double div = divToSamples (divIdx, spb);

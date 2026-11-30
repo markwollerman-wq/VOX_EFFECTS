@@ -185,6 +185,9 @@ int main (int argc, char** argv)
     p.generate (false);
     snapshot (p, 12, outDir.getChildFile ("screenshot.png"));
     snapshot (p, 13, outDir.getChildFile ("screenshot_leadin.png"));
+    p.setSetting ("trim.sens", -10);
+    p.generate (false);
+    snapshot (p, 0, outDir.getChildFile ("screenshot_trim.png"));
     VoxProcessor empty;
     snapshot (empty, 1, outDir.getChildFile ("screenshot_empty.png"));
 

@@ -74,9 +74,9 @@ int main()
 
         // Chop to every length
         s.set ("chop.on", 1);
-        const char* lenNames[5] = { "Original", "1/2 bar", "1 bar", "2 bars", "4 bars" };
-        const double lenBeats[5] = { 1, 2, 4, 8, 16 };
-        for (int li = 0; li < 5; ++li)
+        const char* lenNames[6] = { "Original", "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars" };
+        const double lenBeats[6] = { 1, 2, 4, 8, 16, 32 };
+        for (int li = 0; li < 6; ++li)
             for (int d = 0; d < 4; ++d)
             {
                 s.set ("length", li);
@@ -144,6 +144,35 @@ int main()
             t.set ("trim.on", 0); t.set ("leadin.on", 1);
             auto rl = render (src, sr, bpm, t, 1);
             CHECK (rl.trimStart > sr * 0.24, "lead in did not snap to transient with trim off");
+        }
+        // Loud breath before the vocal: the old -20 dB limit can't remove it, the new range can
+        {
+            Audio b = src;
+            std::mt19937 rr (5);
+            std::normal_distribution<float> nd (0.0f, 0.10f);
+            const int bs = (int) (sr * 0.05), be = (int) (sr * 0.25);
+            for (int i = bs; i < be; ++i) b.ch[0][(size_t) i] = b.ch[1][(size_t) i] = nd (rr);   // loud breath
+            const int vocal = (int) (sr * 0.25);
+            std::printf ("  breath test (vocal starts at %.3f s):", vocal / sr);
+            int prev = -1, at20 = 0, at6 = 0;
+            for (double sens : { -45.0, -30.0, -20.0, -12.0, -6.0, -3.0 })
+            {
+                int ts2, te2;
+                findTrim (b, sr, sens, true, true, ts2, te2);
+                std::printf ("  %g dB -> %.3f s", sens, ts2 / sr);
+                CHECK (ts2 >= prev, "higher sensitivity should never trim less");
+                prev = ts2;
+                if (sens == -20.0) at20 = ts2;
+                if (sens == -6.0) at6 = ts2;
+            }
+            std::printf ("\n");
+            CHECK (at20 < vocal - sr * 0.1, "breath should survive at -20 dB (old max)");
+            CHECK (at6 >= vocal - sr * 0.004, "at -6 dB the breath should be gone (%.3f s)", at6 / sr);
+            Settings t = Settings::defaults();
+            t.set ("trim.sens", -6); t.set ("length", 5); t.set ("chop.on", 1);
+            auto r8 = render (b, sr, bpm, t, 1);
+            CHECK (sane (r8) && std::abs (r8.audio.size() - 32 * spb) <= 1, "8 bars at -6 dB");
+            std::printf ("  8 bars, chop 1/16: %s\n", r8.summary.c_str());
         }
         // Shatter only, no chop: keeps vocal timing
         {
