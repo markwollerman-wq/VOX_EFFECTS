@@ -1,0 +1,124 @@
+// VOX Effects (WOLLER) - editor: black with neon red.
+#pragma once
+#include <JuceHeader.h>
+#include "PluginProcessor.h"
+
+namespace colours
+{
+const juce::Colour bg (0xff060607), panel (0xff0f0f12), panel2 (0xff16161b), line (0xff2a2a31),
+                   red (0xffff1f3d), redDim (0xff7a1020), text (0xffe9e9ee), textDim (0xff8d8d97);
+}
+
+class VoxLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    VoxLookAndFeel();
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
+    void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::Font (juce::FontOptions (14.0f, juce::Font::bold)); }
+    juce::Font getTextButtonFont (juce::TextButton&, int) override { return juce::Font (juce::FontOptions (14.0f, juce::Font::bold)); }
+};
+
+// Waveform display used for both the source and the result.
+class WaveView : public juce::Component
+{
+public:
+    const vox::Audio* audio = nullptr;
+    double sampleRate = 44100.0, bpm = 120.0;
+    int shadeStart = -1, shadeEnd = -1;   // source: trimmed parts greyed out
+    int markerSample = -1;                // result: red line where the vocal hits
+    double playhead = -1.0;
+    bool showBars = false, dropHover = false;
+    juce::String emptyText, title;
+    std::function<void (const juce::MouseEvent&)> onDrag;
+    void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent& e) override { if (onDrag) onDrag (e); }
+};
+
+class EffectTile : public juce::Component
+{
+public:
+    juce::String name;
+    bool on = false, selected = false;
+    std::function<void()> onToggle, onSelect;
+    void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    juce::Rectangle<int> ledArea() const { return getLocalBounds().removeFromLeft (34); }
+};
+
+class DragHandle : public juce::Component
+{
+public:
+    bool enabled = false;
+    std::function<void()> onStartDrag;
+    void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override { started = false; }
+private:
+    bool started = false;
+};
+
+class VoxEditor : public juce::AudioProcessorEditor,
+                  public juce::FileDragAndDropTarget,
+                  public juce::DragAndDropContainer,
+                  private juce::ChangeListener,
+                  private juce::ValueTree::Listener,
+                  private juce::Timer
+{
+public:
+    explicit VoxEditor (VoxProcessor&);
+    ~VoxEditor() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int, int) override;
+
+    void selectEffect (int index);   // public for the screenshot tool
+    void refreshAll();
+
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
+    void timerCallback() override;
+    void buildSettingsPanel();
+    void refreshTiles();
+    void refreshLength();
+    void refreshRecipes();
+    void setStatus (const juce::String&, bool error = false);
+    void updateBpm();
+    void loadFile (const juce::File&);
+
+    VoxProcessor& proc;
+    VoxLookAndFeel lnf;
+
+    juce::Label bpmLabel, sourceInfo, summary, status, settingsTitle;
+    juce::ComboBox recipes;
+    juce::TextButton saveRecipeBtn { "SAVE RECIPE" }, browseBtn { "BROWSE" };
+    juce::OwnedArray<juce::TextButton> lengthBtns;
+    WaveView sourceView, resultView;
+    juce::OwnedArray<EffectTile> tiles;
+    int selected = 12;   // Shatter
+
+    struct ParamCtl
+    {
+        std::string key;
+        std::unique_ptr<juce::Slider> slider;
+        std::unique_ptr<juce::ComboBox> combo;
+        std::unique_ptr<juce::Label> label;
+    };
+    std::vector<std::unique_ptr<ParamCtl>> paramCtls;
+    juce::Rectangle<int> settingsArea, sourceArea;
+
+    juce::TextButton generateBtn { "GENERATE" }, resetBtn { "RESET ALL" }, previewBtn { "PREVIEW" }, saveBtn { "SAVE" };
+    DragHandle dragHandle;
+    std::unique_ptr<juce::FileChooser> chooser;
+    bool updatingUi = false, statusIsError = false;
+    juce::uint32 statusTime = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoxEditor)
+};

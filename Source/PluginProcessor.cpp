@@ -1,0 +1,392 @@
+// VOX Effects (WOLLER) - plugin processor.
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+VoxProcessor::VoxProcessor()
+    : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+    applySettings (vox::Settings::defaults());
+    settings.addListener (this);
+    startTimer (100);
+}
+
+VoxProcessor::~VoxProcessor()
+{
+    stopTimer();
+    settings.removeListener (this);
+}
+
+bool VoxProcessor::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    const auto out = l.getMainOutputChannelSet();
+    return (out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono())
+           && l.getMainInputChannelSet() == out;
+}
+
+// ------------------------------------------------------------------ settings
+juce::Identifier VoxProcessor::idFor (const std::string& key)
+{
+    return juce::Identifier (juce::String (key).replaceCharacter ('.', '_'));
+}
+
+double VoxProcessor::getSetting (const std::string& key) const
+{
+    return (double) settings.getProperty (idFor (key), vox::Settings().get (key));
+}
+
+void VoxProcessor::setSetting (const std::string& key, double v)
+{
+    settings.setProperty (idFor (key), v, nullptr);
+}
+
+vox::Settings VoxProcessor::currentSettings() const
+{
+    vox::Settings s = vox::Settings::defaults();
+    for (auto& kv : s.v)
+        kv.second = (double) settings.getProperty (idFor (kv.first), kv.second);
+    return s;
+}
+
+void VoxProcessor::applySettings (const vox::Settings& s)
+{
+    auto d = vox::Settings::defaults();
+    for (auto& kv : d.v) setSetting (kv.first, s.get (kv.first));
+}
+
+void VoxProcessor::resetAll()
+{
+    auto d = vox::Settings::defaults();
+    for (auto& e : vox::effects()) d.set (e.id + ".on", 0.0);   // Reset All switches everything off
+    applySettings (d);
+}
+
+void VoxProcessor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&)
+{
+    if (wantResult) dirtyTicks = 2;   // regenerate ~200 ms after the last change
+}
+
+void VoxProcessor::timerCallback()
+{
+    if (dirtyTicks > 0 && --dirtyTicks == 0)
+    {
+        dirtyTicks = -1;
+        generate (false);
+    }
+    // follow Ableton's tempo
+    if (wantResult && hasSource() && std::abs (hostBpm.load() - renderedBpm) > 0.01 && dirtyTicks < 0)
+        generate (false);
+}
+
+// ------------------------------------------------------------------ source
+bool VoxProcessor::loadFile (const juce::File& f, juce::String& error)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+    if (r == nullptr) { error = "Can't read " + f.getFileName() + ". Use WAV, AIFF, FLAC, MP3 or OGG."; return false; }
+    const auto maxLen = (juce::int64) (r->sampleRate * 60.0);
+    if (r->lengthInSamples > maxLen) { error = "That file is longer than 60 seconds. Trim it to the vocal first."; return false; }
+    juce::AudioBuffer<float> buf (2, (int) r->lengthInSamples);
+    r->read (&buf, 0, (int) r->lengthInSamples, 0, true, true);
+    if (r->numChannels == 1) buf.copyFrom (1, 0, buf, 0, 0, buf.getNumSamples());
+    sourceOrig = std::move (buf);
+    sourceOrigSr = r->sampleRate;
+    sourceName = f.getFileNameWithoutExtension();
+    resampleSource();
+    generate (true);
+    return true;
+}
+
+void VoxProcessor::resampleSource()
+{
+    source = {};
+    if (sourceOrig.getNumSamples() == 0) return;
+    const double ratio = sourceOrigSr / renderSr;
+    const int outLen = (int) std::ceil (sourceOrig.getNumSamples() / ratio);
+    source.resize (outLen);
+    for (int c = 0; c < 2; ++c)
+    {
+        if (std::abs (ratio - 1.0) < 1e-9)
+            std::copy (sourceOrig.getReadPointer (c), sourceOrig.getReadPointer (c) + outLen, source.ch[c].begin());
+        else
+        {
+            juce::LagrangeInterpolator li;
+            std::vector<float> padded ((size_t) sourceOrig.getNumSamples() + 8, 0.0f);
+            std::copy (sourceOrig.getReadPointer (c), sourceOrig.getReadPointer (c) + sourceOrig.getNumSamples(), padded.begin());
+            li.process (ratio, padded.data(), source.ch[c].data(), outLen);
+        }
+    }
+}
+
+void VoxProcessor::prepareToPlay (double sampleRate, int)
+{
+    if (std::abs (sampleRate - renderSr) > 0.5)
+    {
+        renderSr = sampleRate;
+        juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this] {
+            if (safe == nullptr) return;
+            resampleSource();
+            if (wantResult) generate (false);
+        });
+    }
+    playPos = 0;
+}
+
+// ------------------------------------------------------------------ generate / preview
+void VoxProcessor::generate (bool newVariation)
+{
+    if (! hasSource()) return;
+    if (newVariation) seed = (uint32_t) juce::Random::getSystemRandom().nextInt (0x7fffffff) + 1u;
+    renderedBpm = hostBpm.load();
+    auto r = std::make_shared<vox::RenderResult> (vox::render (source, renderSr, renderedBpm, currentSettings(), seed));
+    result = r;
+    wantResult = true;
+    {
+        const juce::SpinLock::ScopedLockType sl (playLock);
+        playing = r;
+        if (playPos.load() >= r->audio.size()) playPos = 0;
+    }
+    sendChangeMessage();
+}
+
+void VoxProcessor::setPreviewing (bool on)
+{
+    if (on && ! hasResult()) return;
+    playPos = 0;
+    previewing = on;
+    sendChangeMessage();
+}
+
+double VoxProcessor::getPreviewPosition() const
+{
+    if (! previewing || ! hasResult()) return -1.0;
+    return (double) playPos.load() / std::max (1, result->audio.size());
+}
+
+void VoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals nd;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto bpm = pos->getBpm())
+            {
+                hostBpm = *bpm;
+                bpmFromHost = true;
+            }
+
+    // the track's own audio passes through untouched; preview is added on top
+    if (! previewing.load()) return;
+    std::shared_ptr<const vox::RenderResult> r;
+    {
+        const juce::SpinLock::ScopedTryLockType sl (playLock);
+        if (! sl.isLocked()) return;
+        r = playing;
+    }
+    if (r == nullptr) return;
+    int p = playPos.load();
+    const int n = buffer.getNumSamples(), len = r->audio.size();
+    const int todo = std::min (n, len - p);
+    for (int c = 0; c < buffer.getNumChannels(); ++c)
+        if (todo > 0)
+            buffer.addFrom (c, 0, r->audio.ch[std::min (c, 1)].data() + p, todo);
+    p += std::max (0, todo);
+    playPos = p;
+    if (p >= len) previewing = false;
+}
+
+// ------------------------------------------------------------------ files
+juce::File VoxProcessor::woller()
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("WOLLER").getChildFile ("VOX Effects");
+}
+
+juce::String VoxProcessor::makeFileName() const
+{
+    auto base = juce::File::createLegalFileName (sourceName.isEmpty() ? "vocal" : sourceName).replaceCharacter (' ', '-');
+    juce::String n = base + "_VOX_" + juce::String (result ? result->tag : "trim");
+    if (result && result->leadBars > 0) n << "_vocal-at-bar" << (result->leadBars + 1);
+    return n;
+}
+
+juce::File VoxProcessor::uniqueFile (const juce::File& folder, const juce::String& name)
+{
+    folder.createDirectory();
+    auto f = folder.getChildFile (name + ".wav");
+    for (int i = 2; f.exists(); ++i) f = folder.getChildFile (name + "_" + juce::String (i) + ".wav");
+    return f;
+}
+
+bool VoxProcessor::writeWav (const juce::File& f, const vox::RenderResult& r) const
+{
+    juce::AudioBuffer<float> buf (2, r.audio.size());
+    for (int c = 0; c < 2; ++c) buf.copyFrom (c, 0, r.audio.ch[c].data(), r.audio.size());
+    f.deleteFile();
+    std::unique_ptr<juce::OutputStream> os (f.createOutputStream());
+    if (os == nullptr) return false;
+    juce::WavAudioFormat wav;
+    juce::StringPairArray meta;
+    meta.set (juce::WavAudioFormat::bwavDescription, "WOLLER VOX Effects");
+    meta.set ("tempo", juce::String (r.bpm, 2));
+    auto* raw = os.get();
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (raw, r.sampleRate, 2, 24, meta, 0));
+    if (w == nullptr) return false;
+    os.release();
+    return w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+}
+
+juce::File VoxProcessor::writeRenderForDrag()
+{
+    if (! hasResult()) return {};
+    // Kept in ~/Music/WOLLER/VOX Effects/Renders (not a temp folder) so Ableton never loses the file.
+    auto f = uniqueFile (woller().getChildFile ("Renders"), makeFileName());
+    return writeWav (f, *result) ? f : juce::File();
+}
+
+juce::File VoxProcessor::saveToLibrary (juce::String& whereText)
+{
+    if (! hasResult()) return {};
+    auto userLib = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Ableton").getChildFile ("User Library");
+    juce::File folder;
+    if (userLib.isDirectory())
+    {
+        folder = userLib.getChildFile ("Samples").getChildFile ("VOX Effects");
+        whereText = "User Library > Samples > VOX Effects";
+    }
+    else
+    {
+        folder = woller().getChildFile ("Saved");
+        whereText = "Music > WOLLER > VOX Effects > Saved";
+    }
+    auto f = uniqueFile (folder, makeFileName());
+    return writeWav (f, *result) ? f : juce::File();
+}
+
+// ------------------------------------------------------------------ recipes
+static const char* kBuiltIn[] = { "Crystal Riser", "Glitch Hello", "Backwards Ghost", "Tape Drop" };
+
+vox::Settings VoxProcessor::builtInRecipe (int i)
+{
+    auto s = vox::Settings::defaults();
+    s.set ("trim.on", 1);
+    switch (i)
+    {
+        case 0: s.set ("shatter.on", 1); s.set ("leadin.on", 1); s.set ("leadin.style", 2); s.set ("leadin.length", 2); break;
+        case 1: s.set ("length", 2); s.set ("chop.on", 1); s.set ("chop.div", 2); s.set ("shuffle.on", 1);
+                s.set ("stutter.on", 1); s.set ("stutter.ramp", 1); break;
+        case 2: s.set ("reverse.on", 1); s.set ("reverse.what", 1); s.set ("harmony.on", 1);
+                s.set ("shatter.on", 1); s.set ("shatter.amount", 25); s.set ("shatter.crush", 0); s.set ("shatter.space", 100); break;
+        case 3: s.set ("length", 2); s.set ("chop.on", 1); s.set ("chop.div", 1); s.set ("tapestop.on", 1); break;
+        default: break;
+    }
+    return s;
+}
+
+int VoxProcessor::numBuiltInRecipes() const { return (int) std::size (kBuiltIn); }
+
+juce::StringArray VoxProcessor::getRecipeNames() const
+{
+    juce::StringArray names;
+    for (auto* n : kBuiltIn) names.add (n);
+    juce::StringArray saved;
+    for (auto& f : woller().getChildFile ("Recipes").findChildFiles (juce::File::findFiles, false, "*.voxrecipe"))
+        saved.add (f.getFileNameWithoutExtension());
+    saved.sort (true);
+    names.addArray (saved);
+    return names;
+}
+
+bool VoxProcessor::loadRecipe (const juce::String& name)
+{
+    for (int i = 0; i < numBuiltInRecipes(); ++i)
+        if (name == kBuiltIn[i]) { applySettings (builtInRecipe (i)); return true; }
+    auto f = woller().getChildFile ("Recipes").getChildFile (name + ".voxrecipe");
+    auto xml = juce::XmlDocument::parse (f);
+    if (xml == nullptr) return false;
+    auto t = juce::ValueTree::fromXml (*xml);
+    auto s = vox::Settings::defaults();
+    for (auto& kv : s.v) kv.second = (double) t.getProperty (idFor (kv.first), kv.second);
+    applySettings (s);
+    return true;
+}
+
+bool VoxProcessor::saveRecipe (const juce::String& name)
+{
+    auto clean = juce::File::createLegalFileName (name.trim());
+    if (clean.isEmpty()) return false;
+    auto folder = woller().getChildFile ("Recipes");
+    folder.createDirectory();
+    auto t = settings.createCopy();
+    t.setProperty ("recipeName", name.trim(), nullptr);
+    if (auto xml = t.createXml()) return xml->writeTo (folder.getChildFile (clean + ".voxrecipe"));
+    return false;
+}
+
+// ------------------------------------------------------------------ Ableton state
+void VoxProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    juce::ValueTree st ("VoxEffects");
+    st.setProperty ("version", 1, nullptr);
+    st.appendChild (settings.createCopy(), nullptr);
+    st.setProperty ("seed", (int) seed, nullptr);
+    st.setProperty ("hasResult", wantResult, nullptr);
+    if (hasSource())
+    {
+        st.setProperty ("sourceName", sourceName, nullptr);
+        juce::MemoryBlock mb;
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::MemoryOutputStream (mb, false), sourceOrigSr, 2, 24, {}, 0));
+            if (w) w->writeFromAudioSampleBuffer (sourceOrig, 0, sourceOrig.getNumSamples());
+        }
+        st.setProperty ("sourceWav", juce::Base64::toBase64 (mb.getData(), mb.getSize()), nullptr);
+    }
+    if (auto xml = st.createXml()) copyXmlToBinary (*xml, dest);
+}
+
+void VoxProcessor::setStateInformation (const void* data, int size)
+{
+    auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr) return;
+    auto st = juce::ValueTree::fromXml (*xml);
+    if (! st.hasType ("VoxEffects")) return;
+    auto saved = st.getChildWithName ("Settings");
+    auto s = vox::Settings::defaults();
+    for (auto& kv : s.v) kv.second = (double) saved.getProperty (idFor (kv.first), kv.second);
+    const bool hadResult = (bool) st.getProperty ("hasResult", false);
+    const juce::String wavB64 = st.getProperty ("sourceWav").toString();
+    const juce::String name = st.getProperty ("sourceName").toString();
+    const uint32_t savedSeed = (uint32_t) (int) st.getProperty ("seed", 1);
+
+    juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this, s, hadResult, wavB64, name, savedSeed] {
+        if (safe == nullptr) return;
+        wantResult = false;
+        applySettings (s);
+        seed = savedSeed;
+        if (wavB64.isNotEmpty())
+        {
+            juce::MemoryOutputStream mo;
+            if (juce::Base64::convertFromBase64 (mo, wavB64))
+            {
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (new juce::MemoryInputStream (mo.getData(), mo.getDataSize(), true), true));
+                if (r != nullptr)
+                {
+                    juce::AudioBuffer<float> buf (2, (int) r->lengthInSamples);
+                    r->read (&buf, 0, (int) r->lengthInSamples, 0, true, true);
+                    sourceOrig = std::move (buf);
+                    sourceOrigSr = r->sampleRate;
+                    sourceName = name;
+                    resampleSource();
+                }
+            }
+        }
+        dirtyTicks = -1;
+        if (hadResult && hasSource()) generate (false);
+        else sendChangeMessage();
+    });
+}
+
+juce::AudioProcessorEditor* VoxProcessor::createEditor() { return new VoxEditor (*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new VoxProcessor(); }

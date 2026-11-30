@@ -1,0 +1,193 @@
+// VoxTest: drives the real plugin processor + editor without a DAW.
+// Usage: VoxTest <outFolder>     (set HOME to a scratch folder first; it writes into ~/Music)
+#include <JuceHeader.h>
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+static int fails = 0;
+static void check (bool ok, const juce::String& what)
+{
+    std::cout << (ok ? "  ok    " : "  FAIL  ") << what << std::endl;
+    if (! ok) ++fails;
+}
+
+static juce::File makeHelloWav (const juce::File& dir, double sr)
+{
+    const int pre = (int) (sr * 0.25), body = (int) (sr * 0.4), post = (int) (sr * 0.2);
+    juce::AudioBuffer<float> b (1, pre + body + post);
+    b.clear();
+    juce::Random rnd (1);
+    const double f0[4] = { 0, 180, 165, 150 }, F1[4] = { 0, 500, 350, 450 };
+    double ph = 0;
+    for (int i = 0; i < body; ++i)
+    {
+        const int part = std::min (3, i * 4 / body);
+        float x = 0;
+        if (part == 0) x = (rnd.nextFloat() * 2 - 1) * 0.3f;
+        else
+        {
+            ph += f0[part] / sr;
+            for (int h = 1; h < 25; ++h)
+            {
+                const double fh = h * f0[part];
+                const double fm = std::exp (-std::pow ((fh - F1[part]) / 250.0, 2)) + 0.5 * std::exp (-std::pow ((fh - 2200.0) / 400.0, 2));
+                x += (float) (fm * std::sin (2 * juce::MathConstants<double>::pi * h * ph) / h * 1.5);
+            }
+        }
+        const double env = std::min (1.0, std::min (i, body - i) / (sr * 0.01));
+        b.setSample (0, pre + i, (float) (x * env * 0.6));
+    }
+    auto f = dir.getChildFile ("hello.wav");
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (f.createOutputStream().release(), sr, 1, 24, {}, 0));
+    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    return f;
+}
+
+static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+static void snapshot (VoxProcessor& p, int selectIdx, const juce::File& out)
+{
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+    auto* ve = dynamic_cast<VoxEditor*> (ed.get());
+    ve->selectEffect (selectIdx);
+    ve->refreshAll();
+    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+    out.deleteFile();
+    juce::FileOutputStream os (out);
+    juce::PNGImageFormat().writeImageToStream (img, os);
+    std::cout << "  wrote " << out.getFullPathName() << std::endl;
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::File outDir (argc > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]) : juce::File::getCurrentWorkingDirectory());
+    outDir.createDirectory();
+    const double sr = 48000.0;
+    auto hello = makeHelloWav (outDir, sr);
+
+    VoxProcessor p;
+    p.setPlayConfigDetails (2, 2, sr, 512);
+    p.prepareToPlay (sr, 512);
+    pump (100);
+
+    // fake Ableton playhead at 150 BPM
+    struct PH : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (150.0); return i; }
+    } ph;
+    p.setPlayHead (&ph);
+    juce::AudioBuffer<float> buf (2, 512);
+    juce::MidiBuffer midi;
+    buf.clear();
+    p.processBlock (buf, midi);
+    check (std::abs (p.getBpm() - 150.0) < 1e-6, "reads 150 BPM from the host");
+
+    std::cout << "Load + generate" << std::endl;
+    juce::String err;
+    check (p.loadFile (hello, err), "loads hello.wav " + err);
+    check (p.hasResult(), "generates on load");
+    const double spb = sr * 60.0 / 150.0;
+    check (std::abs (p.getResult()->audio.size() - spb) < 2, "trim only = 1 beat (" + juce::String (p.getResult()->audio.size() / spb, 3) + ")");
+
+    p.setSetting ("chop.on", 1);
+    p.setSetting ("length", 3);   // 2 bars
+    p.setSetting ("shatter.on", 1);
+    p.setSetting ("leadin.on", 1);
+    pump (500);   // auto-update after settings change
+    auto r = p.getResult();
+    check (std::abs (r->audio.size() - spb * 12) < 2, "chop 2 bars + 1-bar lead in = 3 bars (" + juce::String (r->audio.size() / spb / 4, 3) + " bars)");
+    check (r->vocalStart == (int) std::round (spb * 4), "vocal lands on bar 2");
+    check (juce::String (r->summary).contains ("4 slices x 8 = 2 bars"), "summary: " + juce::String (r->summary));
+    check (p.makeFileName() == "hello_VOX_chop16-shatter-leadin_vocal-at-bar2", "file name " + p.makeFileName());
+
+    std::cout << "Preview playback" << std::endl;
+    p.setPreviewing (true);
+    int blocks = 0;
+    double maxErr = 0;
+    int pos = 0;
+    while (p.isPreviewing() && blocks < 10000)
+    {
+        buf.clear();
+        p.processBlock (buf, midi);
+        for (int i = 0; i < 512 && pos + i < r->audio.size(); ++i)
+            maxErr = std::max (maxErr, (double) std::abs (buf.getSample (0, i) - r->audio.ch[0][(size_t) (pos + i)]));
+        pos += 512;
+        ++blocks;
+    }
+    check (! p.isPreviewing() && maxErr < 1e-6, "preview plays the result exactly once (" + juce::String (blocks) + " blocks)");
+
+    std::cout << "Files" << std::endl;
+    auto drag = p.writeRenderForDrag();
+    check (drag.existsAsFile() && drag.getParentDirectory().getFileName() == "Renders", "drag file " + drag.getFullPathName());
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (drag));
+        check (rd && rd->lengthInSamples == r->audio.size() && rd->numChannels == 2 && rd->sampleRate == sr, "drag file is stereo, 48 kHz, exact length");
+    }
+    juce::String where;
+    auto saved = p.saveToLibrary (where);
+    check (saved.existsAsFile(), "Save -> " + where + " (" + saved.getFileName() + ")");
+    auto saved2 = p.saveToLibrary (where);
+    check (saved2.existsAsFile() && saved2 != saved, "second save doesn't overwrite: " + saved2.getFileName());
+
+    std::cout << "Recipes" << std::endl;
+    check (p.saveRecipe ("Crystal Test"), "save recipe");
+    check (p.getRecipeNames().contains ("Crystal Test") && p.getRecipeNames()[0] == "Crystal Riser", "recipe list: " + p.getRecipeNames().joinIntoString (", "));
+    p.resetAll();
+    pump (500);
+    check (p.getSetting ("shatter.on") < 0.5 && p.getSetting ("trim.on") < 0.5 && p.hasSource(), "Reset All turns everything off, vocal stays loaded");
+    check (p.loadRecipe ("Crystal Test") && p.getSetting ("shatter.on") > 0.5 && p.getSetting ("length") == 3, "load saved recipe");
+    for (auto n : { "Crystal Riser", "Glitch Hello", "Backwards Ghost", "Tape Drop" })
+    {
+        p.loadRecipe (n);
+        p.generate (true);
+        auto rr = p.getResult();
+        check (rr->ok && rr->audio.peak() > 0.05f && rr->audio.peak() <= 1.0f, juce::String (n) + ": " + rr->summary + " [" + rr->tag + "]");
+        auto f = outDir.getChildFile (juce::String (n).replaceCharacter (' ', '_') + ".wav");
+        juce::File (p.writeRenderForDrag()).copyFileTo (f);
+    }
+
+    std::cout << "Ableton state save / reopen" << std::endl;
+    p.loadRecipe ("Crystal Test");
+    pump (500);
+    auto before = p.getResult();
+    juce::MemoryBlock state;
+    p.getStateInformation (state);
+    VoxProcessor p2;
+    p2.setPlayConfigDetails (2, 2, sr, 512);
+    p2.prepareToPlay (sr, 512);
+    p2.setPlayHead (&ph);
+    buf.clear();
+    p2.processBlock (buf, midi);
+    p2.setStateInformation (state.getData(), (int) state.getSize());
+    pump (500);
+    auto after = p2.getResult();
+    bool same = after && after->audio.size() == before->audio.size();
+    if (same)
+        for (int i = 0; i < before->audio.size(); ++i)
+            if (std::abs (before->audio.ch[0][(size_t) i] - after->audio.ch[0][(size_t) i]) > 1e-4f) { same = false; break; }
+    check (same, "reopened set gives the identical result (state " + juce::String (state.getSize() / 1024) + " KB)");
+    check (p2.getSourceName() == "hello" && p2.getSetting ("leadin.on") > 0.5, "vocal name + settings restored");
+
+    std::cout << "Sample-rate change" << std::endl;
+    p2.prepareToPlay (44100.0, 512);
+    pump (500);
+    check (p2.getResult() && std::abs (p2.getResult()->sampleRate - 44100.0) < 1, "re-renders at 44.1 kHz");
+
+    std::cout << "Screenshots" << std::endl;
+    p.loadRecipe ("Crystal Riser");
+    p.setSetting ("chop.on", 1);
+    p.setSetting ("length", 2);
+    p.generate (false);
+    snapshot (p, 12, outDir.getChildFile ("screenshot.png"));
+    snapshot (p, 13, outDir.getChildFile ("screenshot_leadin.png"));
+    VoxProcessor empty;
+    snapshot (empty, 1, outDir.getChildFile ("screenshot_empty.png"));
+
+    std::cout << (fails ? juce::String (fails) + " CHECKS FAILED" : juce::String ("ALL CHECKS PASSED")) << std::endl;
+    return fails ? 1 : 0;
+}

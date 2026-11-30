@@ -1,0 +1,41 @@
+// VOX Effects (WOLLER) - offline render engine. Plain C++17, no JUCE, so it can be tested on its own.
+#pragma once
+#include "Params.h"
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace vox
+{
+// Always 2 channels (mono sources are duplicated on load).
+struct Audio
+{
+    std::vector<float> ch[2];
+    int size() const { return (int) ch[0].size(); }
+    void resize (int n) { ch[0].assign ((size_t) n, 0.0f); ch[1].assign ((size_t) n, 0.0f); }
+    float peak() const;
+};
+
+struct Step   // one grid step of the result (used by Reverse / Pitch step / Stutter)
+{
+    int start = 0, len = 0, slice = 0, rep = 0;
+};
+
+struct RenderResult
+{
+    Audio audio;
+    double sampleRate = 44100.0, bpm = 120.0;
+    int vocalStart = 0;        // sample where the vocal hits (after Lead In)
+    int leadBars = 0;          // whole bars added in front by Lead In
+    int trimStart = 0, trimEnd = 0;   // trimmed region in source samples (for the source display)
+    std::string summary;       // "4 slices x 8 = 2 bars"
+    std::string tag;           // "chop16-shatter-leadin" for file names
+    bool ok = false;
+};
+
+// Renders the whole chain. Same source + settings + seed always gives the same result.
+RenderResult render (const Audio& source, double sampleRate, double bpm, const Settings& s, uint32_t seed);
+
+// Helper used by the UI for the source display: where Trim would cut.
+void findTrim (const Audio& a, double sampleRate, double sensDb, bool doStart, bool doEnd, int& start, int& end);
+} // namespace vox

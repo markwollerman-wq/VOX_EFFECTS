@@ -1,0 +1,103 @@
+// VOX Effects (WOLLER) - plugin processor: holds the vocal, the settings and the generated result.
+#pragma once
+#include <JuceHeader.h>
+#include "VoxEngine.h"
+
+class VoxProcessor : public juce::AudioProcessor,
+                     public juce::ChangeBroadcaster,
+                     private juce::ValueTree::Listener,
+                     private juce::Timer
+{
+public:
+    VoxProcessor();
+    ~VoxProcessor() override;
+
+    // ---- AudioProcessor
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "VOX Effects"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    // ---- settings (keys like "shatter.amount" are stored as "shatter_amount")
+    juce::ValueTree settings { "Settings" };
+    static juce::Identifier idFor (const std::string& key);
+    double getSetting (const std::string& key) const;
+    void setSetting (const std::string& key, double v);
+    vox::Settings currentSettings() const;
+    void applySettings (const vox::Settings&);
+    void resetAll();
+
+    // ---- source vocal
+    bool loadFile (const juce::File&, juce::String& error);
+    bool hasSource() const { return sourceOrig.getNumSamples() > 0; }
+    const vox::Audio& getSourceAudio() const { return source; }
+    juce::String getSourceName() const { return sourceName; }
+    double getRenderSampleRate() const { return renderSr; }
+
+    // ---- result
+    void generate (bool newVariation);
+    std::shared_ptr<const vox::RenderResult> getResult() const { return result; }
+    bool hasResult() const { return result != nullptr && result->ok; }
+    double getBpm() const { return hostBpm.load(); }
+    bool isBpmFromHost() const { return bpmFromHost.load(); }
+
+    // ---- preview
+    void setPreviewing (bool on);
+    bool isPreviewing() const { return previewing.load(); }
+    double getPreviewPosition() const;   // 0..1, or -1 when stopped
+
+    // ---- files
+    juce::String makeFileName() const;
+    juce::File writeRenderForDrag();               // persistent file Ableton can keep referencing
+    juce::File saveToLibrary (juce::String& whereText);
+    static juce::File woller();                    // ~/Music/WOLLER/VOX Effects
+
+    // ---- recipes
+    juce::StringArray getRecipeNames() const;      // built-ins first, then saved ones
+    int numBuiltInRecipes() const;
+    bool loadRecipe (const juce::String& name);
+    bool saveRecipe (const juce::String& name);
+
+private:
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
+    void timerCallback() override;
+    void resampleSource();
+    static vox::Settings builtInRecipe (int index);
+    static juce::File uniqueFile (const juce::File& folder, const juce::String& name);
+    bool writeWav (const juce::File&, const vox::RenderResult&) const;
+
+    juce::AudioBuffer<float> sourceOrig;   // as loaded, at its own sample rate
+    double sourceOrigSr = 44100.0;
+    juce::String sourceName;
+    vox::Audio source;                     // resampled to the host rate, stereo
+    double renderSr = 44100.0;
+    uint32_t seed = 1;
+    bool wantResult = false;
+
+    std::shared_ptr<const vox::RenderResult> result;   // message thread
+    std::shared_ptr<const vox::RenderResult> playing;  // swapped under lock for the audio thread
+    juce::SpinLock playLock;
+    std::atomic<bool> previewing { false };
+    std::atomic<int> playPos { 0 };
+    std::atomic<double> hostBpm { 120.0 };
+    std::atomic<bool> bpmFromHost { false };
+    double renderedBpm = 0.0;
+    int dirtyTicks = -1;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (VoxProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoxProcessor)
+};

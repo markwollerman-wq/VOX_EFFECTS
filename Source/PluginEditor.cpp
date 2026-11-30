@@ -1,0 +1,697 @@
+// VOX Effects (WOLLER) - editor.
+#include "PluginEditor.h"
+
+using namespace colours;
+
+static juce::Font boldFont (float size) { return juce::Font (juce::FontOptions (size, juce::Font::bold)); }
+
+static void glowRect (juce::Graphics& g, juce::Rectangle<float> r, float corner, juce::Colour c, float strength = 1.0f)
+{
+    for (int i = 4; i >= 1; --i)
+    {
+        g.setColour (c.withAlpha (0.07f * strength * (5 - i)));
+        g.drawRoundedRectangle (r.expanded ((float) i * 1.5f), corner + (float) i, 2.0f);
+    }
+    g.setColour (c);
+    g.drawRoundedRectangle (r, corner, 1.6f);
+}
+
+// ================================================================== LookAndFeel
+VoxLookAndFeel::VoxLookAndFeel()
+{
+    setColour (juce::ComboBox::textColourId, text);
+    setColour (juce::ComboBox::arrowColourId, red);
+    setColour (juce::PopupMenu::backgroundColourId, panel2);
+    setColour (juce::PopupMenu::textColourId, text);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, redDim);
+    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+    setColour (juce::Label::textColourId, text);
+    setColour (juce::Slider::textBoxTextColourId, text);
+    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxHighlightColourId, redDim);
+    setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::Label::outlineWhenEditingColourId, red);
+    setColour (juce::TextButton::textColourOffId, text);
+    setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    setColour (juce::AlertWindow::backgroundColourId, panel);
+    setColour (juce::AlertWindow::textColourId, text);
+    setColour (juce::AlertWindow::outlineColourId, red);
+    setColour (juce::TextEditor::backgroundColourId, bg);
+    setColour (juce::TextEditor::textColourId, text);
+    setColour (juce::TextEditor::outlineColourId, line);
+    setColour (juce::TextEditor::focusedOutlineColourId, red);
+}
+
+void VoxLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&)
+{
+    const auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (6.0f);
+    const float rad = std::min (r.getWidth(), r.getHeight()) / 2.0f;
+    const auto c = r.getCentre();
+    const float ang = a0 + pos * (a1 - a0);
+    juce::Path track, val;
+    track.addCentredArc (c.x, c.y, rad - 2, rad - 2, 0, a0, a1, true);
+    val.addCentredArc (c.x, c.y, rad - 2, rad - 2, 0, a0, ang, true);
+    g.setColour (line);
+    g.strokePath (track, juce::PathStrokeType (3.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour (red.withAlpha (0.25f));
+    g.strokePath (val, juce::PathStrokeType (8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour (red);
+    g.strokePath (val, juce::PathStrokeType (3.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    const float kr = rad - 9;
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2b2b33), c.x, c.y - kr, juce::Colour (0xff0b0b0e), c.x, c.y + kr, false));
+    g.fillEllipse (c.x - kr, c.y - kr, kr * 2, kr * 2);
+    g.setColour (juce::Colours::white.withAlpha (0.12f));
+    g.drawEllipse (c.x - kr, c.y - kr, kr * 2, kr * 2, 1.0f);
+    g.setColour (red);
+    g.drawLine (c.x + std::sin (ang) * kr * 0.35f, c.y - std::cos (ang) * kr * 0.35f, c.x + std::sin (ang) * kr * 0.9f, c.y - std::cos (ang) * kr * 0.9f, 2.5f);
+}
+
+void VoxLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
+{
+    auto r = b.getLocalBounds().toFloat().reduced (3.0f);
+    const bool on = b.getToggleState();
+    const bool big = b.getProperties()["big"];
+    g.setColour (on || big ? (down ? redDim : juce::Colour (0xff1c0a0e)) : (down ? panel2.brighter (0.1f) : panel2));
+    g.fillRoundedRectangle (r, 6.0f);
+    if (on || big) glowRect (g, r, 6.0f, red, over ? 1.4f : 1.0f);
+    else
+    {
+        g.setColour (over ? red.withAlpha (0.7f) : line);
+        g.drawRoundedRectangle (r, 6.0f, 1.2f);
+    }
+    if (! b.isEnabled()) { g.setColour (bg.withAlpha (0.6f)); g.fillRoundedRectangle (r, 6.0f); }
+}
+
+void VoxLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
+{
+    const bool big = b.getProperties()["big"];
+    g.setFont (boldFont (big ? 18.0f : 13.5f));
+    g.setColour (! b.isEnabled() ? textDim.withAlpha (0.5f) : (b.getToggleState() || big ? juce::Colours::white : text));
+    g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (4), juce::Justification::centred, 1);
+}
+
+void VoxLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& cb)
+{
+    auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (2.0f);
+    g.setColour (panel2);
+    g.fillRoundedRectangle (r, 5.0f);
+    g.setColour (cb.isMouseOver (true) ? red : line);
+    g.drawRoundedRectangle (r, 5.0f, 1.2f);
+    juce::Path p;
+    const float ax = (float) w - 16.0f, ay = (float) h * 0.5f;
+    p.addTriangle (ax - 5, ay - 3, ax + 5, ay - 3, ax, ay + 4);
+    g.setColour (red);
+    g.fillPath (p);
+}
+
+// ================================================================== WaveView
+void WaveView::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (bg);
+    g.fillRoundedRectangle (r, 8.0f);
+    if (dropHover) glowRect (g, r.reduced (1.0f), 8.0f, red, 1.5f);
+    else { g.setColour (line); g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f); }
+
+    if (title.isNotEmpty())
+    {
+        g.setFont (boldFont (11.0f));
+        g.setColour (red);
+        g.drawText (title, r.reduced (10, 6).toNearestInt(), juce::Justification::topLeft);
+    }
+    if (audio == nullptr || audio->size() == 0)
+    {
+        g.setFont (boldFont (16.0f));
+        g.setColour (dropHover ? red : textDim);
+        g.drawFittedText (emptyText, getLocalBounds().reduced (20), juce::Justification::centred, 2);
+        return;
+    }
+    auto wr = r.reduced (10.0f, 18.0f).withTrimmedTop (4.0f);
+    const int n = audio->size();
+    const float mid = wr.getCentreY(), hh = wr.getHeight() * 0.5f;
+
+    if (showBars && bpm > 0)
+    {
+        const double spb = sampleRate * 60.0 / bpm;
+        for (int b = 0; b * spb < n; ++b)
+        {
+            const float x = wr.getX() + (float) (b * spb / n) * wr.getWidth();
+            g.setColour (b % 4 == 0 ? line.brighter (0.3f) : line.withAlpha (0.5f));
+            g.drawVerticalLine ((int) x, wr.getY(), wr.getBottom());
+            if (b % 4 == 0)
+            {
+                g.setFont (boldFont (10.0f));
+                g.setColour (textDim);
+                g.drawText (juce::String (b / 4 + 1), (int) x + 3, (int) wr.getBottom() - 12, 30, 12, juce::Justification::left);
+            }
+        }
+    }
+    const int W = (int) wr.getWidth();
+    juce::Path wave;
+    for (int px = 0; px < W; ++px)
+    {
+        const int s0 = (int) ((juce::int64) px * n / W), s1 = std::max (s0 + 1, (int) ((juce::int64) (px + 1) * n / W));
+        float mx = 0.0f;
+        for (int i = s0; i < s1 && i < n; ++i) mx = std::max ({ mx, std::abs (audio->ch[0][(size_t) i]), std::abs (audio->ch[1][(size_t) i]) });
+        const float x = wr.getX() + (float) px;
+        const bool greyed = shadeStart >= 0 && (s0 < shadeStart || s0 >= shadeEnd);
+        g.setColour (greyed ? textDim.withAlpha (0.35f) : red);
+        g.drawVerticalLine ((int) x, mid - mx * hh, mid + mx * hh + 1.0f);
+    }
+    if (shadeStart >= 0)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        const float x0 = wr.getX() + wr.getWidth() * (float) shadeStart / n, x1 = wr.getX() + wr.getWidth() * (float) shadeEnd / n;
+        g.fillRect (juce::Rectangle<float> (wr.getX(), wr.getY(), x0 - wr.getX(), wr.getHeight()));
+        g.fillRect (juce::Rectangle<float> (x1, wr.getY(), wr.getRight() - x1, wr.getHeight()));
+    }
+    if (markerSample > 0)
+    {
+        const float x = wr.getX() + wr.getWidth() * (float) markerSample / n;
+        g.setColour (red.withAlpha (0.3f));
+        g.fillRect (x - 3.0f, r.getY() + 4, 6.0f, r.getHeight() - 8);
+        g.setColour (juce::Colours::white);
+        g.fillRect (x - 1.0f, r.getY() + 4, 2.0f, r.getHeight() - 8);
+        g.setFont (boldFont (10.0f));
+        g.drawText ("VOCAL", (int) x + 4, (int) r.getY() + 4, 60, 12, juce::Justification::left);
+    }
+    if (playhead >= 0.0)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.drawVerticalLine ((int) (wr.getX() + wr.getWidth() * (float) playhead), r.getY() + 3, r.getBottom() - 3);
+    }
+}
+
+// ================================================================== EffectTile
+void EffectTile::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (2.0f);
+    g.setColour (on ? juce::Colour (0xff1a080c) : panel2);
+    g.fillRoundedRectangle (r, 6.0f);
+    if (selected) glowRect (g, r, 6.0f, on ? red : juce::Colours::white.withAlpha (0.7f), 0.8f);
+    else { g.setColour (on ? redDim : line); g.drawRoundedRectangle (r, 6.0f, 1.2f); }
+    const auto led = ledArea().toFloat().withSizeKeepingCentre (14, 14);
+    if (on)
+    {
+        for (int i = 3; i >= 1; --i) { g.setColour (red.withAlpha (0.15f * (4 - i))); g.fillEllipse (led.expanded ((float) i * 2.5f)); }
+        g.setColour (red);
+        g.fillEllipse (led);
+        g.setColour (juce::Colours::white.withAlpha (0.7f));
+        g.fillEllipse (led.reduced (4.5f).translated (-1, -1));
+    }
+    else
+    {
+        g.setColour (bg);
+        g.fillEllipse (led);
+        g.setColour (textDim.withAlpha (0.6f));
+        g.drawEllipse (led, 1.2f);
+    }
+    g.setFont (boldFont (14.0f));
+    g.setColour (on ? juce::Colours::white : textDim);
+    g.drawText (name, getLocalBounds().withTrimmedLeft (36).withTrimmedRight (6), juce::Justification::centredLeft);
+}
+
+void EffectTile::mouseUp (const juce::MouseEvent& e)
+{
+    if (! getLocalBounds().contains (e.getPosition())) return;
+    if (ledArea().contains (e.getPosition()))
+    {
+        if (onToggle) onToggle();
+        if (onSelect) onSelect();
+    }
+    else if (onSelect) onSelect();
+}
+
+// ================================================================== DragHandle
+void DragHandle::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (3.0f);
+    g.setColour (enabled ? juce::Colour (0xff1c0a0e) : panel2);
+    g.fillRoundedRectangle (r, 6.0f);
+    if (enabled) glowRect (g, r, 6.0f, red, isMouseOver() ? 1.5f : 1.0f);
+    else { g.setColour (line); g.drawRoundedRectangle (r, 6.0f, 1.2f); }
+    // grip dots
+    g.setColour (enabled ? red : textDim);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 2; ++j) g.fillEllipse (r.getX() + 12 + j * 6.0f, r.getCentreY() - 7 + i * 6.0f, 3.0f, 3.0f);
+    g.setFont (boldFont (13.5f));
+    g.setColour (enabled ? juce::Colours::white : textDim);
+    g.drawText ("DRAG TO ABLETON  =>", r.withTrimmedLeft (30).toNearestInt(), juce::Justification::centred);
+}
+
+void DragHandle::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! enabled || started || e.getDistanceFromDragStart() < 6) return;
+    started = true;
+    if (onStartDrag) onStartDrag();
+}
+
+// ================================================================== Editor
+VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
+{
+    setLookAndFeel (&lnf);
+
+    bpmLabel.setFont (boldFont (14.0f));
+    bpmLabel.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (bpmLabel);
+
+    recipes.setTextWhenNothingSelected ("RECIPES");
+    recipes.onChange = [this] {
+        if (updatingUi) return;
+        const auto name = recipes.getText();
+        if (name.isNotEmpty() && proc.loadRecipe (name)) setStatus ("Loaded recipe: " + name + (proc.hasSource() ? "" : ". Drop a vocal in to hear it."));
+    };
+    addAndMakeVisible (recipes);
+
+    saveRecipeBtn.onClick = [this] {
+        auto* w = new juce::AlertWindow ("Save recipe", "Saves which effects are on and all their settings (no audio).", juce::MessageBoxIconType::NoIcon, this);
+        w->addTextEditor ("name", "My Recipe", "Name:");
+        w->addButton ("SAVE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->setLookAndFeel (&lnf);
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int res) {
+            if (res == 1)
+            {
+                const auto name = w->getTextEditorContents ("name").trim();
+                if (proc.saveRecipe (name)) { refreshRecipes(); setStatus ("Saved recipe: " + name); }
+                else setStatus ("Couldn't save that recipe. Try a different name.", true);
+            }
+        }), true);
+    };
+    addAndMakeVisible (saveRecipeBtn);
+
+    // source
+    sourceView.emptyText = "DROP VOCAL HERE\n(from Ableton or Finder)";
+    sourceView.title = "SOURCE";
+    addAndMakeVisible (sourceView);
+    browseBtn.onClick = [this] {
+        chooser = std::make_unique<juce::FileChooser> ("Choose a vocal", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc) {
+            if (fc.getResult().existsAsFile()) loadFile (fc.getResult());
+        });
+    };
+    addAndMakeVisible (browseBtn);
+    sourceInfo.setFont (boldFont (13.0f));
+    sourceInfo.setColour (juce::Label::textColourId, textDim);
+    sourceInfo.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (sourceInfo);
+
+    // length
+    for (int i = 0; i < (int) vox::lengthChoices().size(); ++i)
+    {
+        auto* b = lengthBtns.add (new juce::TextButton (juce::String (vox::lengthChoices()[(size_t) i]).toUpperCase()));
+        b->onClick = [this, i] { proc.setSetting ("length", i); };
+        addAndMakeVisible (b);
+    }
+
+    // effect tiles
+    for (int i = 0; i < (int) vox::effects().size(); ++i)
+    {
+        auto* t = tiles.add (new EffectTile());
+        const auto& e = vox::effects()[(size_t) i];
+        t->name = e.name;
+        t->onToggle = [this, id = e.id] { proc.setSetting (id + ".on", proc.getSetting (id + ".on") > 0.5 ? 0.0 : 1.0); };
+        t->onSelect = [this, i] { selectEffect (i); };
+        addAndMakeVisible (t);
+    }
+
+    settingsTitle.setFont (boldFont (13.0f));
+    settingsTitle.setColour (juce::Label::textColourId, red);
+    addAndMakeVisible (settingsTitle);
+
+    generateBtn.getProperties().set ("big", true);
+    generateBtn.onClick = [this] {
+        if (! proc.hasSource()) { setStatus ("Drop a vocal in first.", true); return; }
+        proc.generate (true);
+        setStatus ("Generated. Press PREVIEW to hear it.");
+    };
+    addAndMakeVisible (generateBtn);
+    resetBtn.onClick = [this] { proc.resetAll(); setStatus ("Reset: every effect is off and every setting is back to default."); };
+    addAndMakeVisible (resetBtn);
+
+    summary.setFont (boldFont (14.0f));
+    summary.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (summary);
+
+    resultView.title = "RESULT";
+    resultView.emptyText = "Your generated vocal shows up here";
+    resultView.showBars = true;
+    addAndMakeVisible (resultView);
+
+    previewBtn.setClickingTogglesState (false);
+    previewBtn.onClick = [this] { proc.setPreviewing (! proc.isPreviewing()); };
+    addAndMakeVisible (previewBtn);
+    saveBtn.onClick = [this] {
+        juce::String where;
+        auto f = proc.saveToLibrary (where);
+        if (f.existsAsFile()) setStatus ("Saved " + f.getFileName() + " to " + where);
+        else setStatus ("Nothing to save yet. Press GENERATE first.", true);
+    };
+    addAndMakeVisible (saveBtn);
+    dragHandle.onStartDrag = [this] {
+        auto f = proc.writeRenderForDrag();
+        if (! f.existsAsFile()) { setStatus ("Couldn't write the file to drag.", true); return; }
+        setStatus ("Dragging " + f.getFileName());
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, &dragHandle);
+    };
+    resultView.onDrag = [this] (const juce::MouseEvent& e) {
+        if (dragHandle.enabled && e.getDistanceFromDragStart() > 8 && ! e.mods.isPopupMenu())
+        {
+            static juce::uint32 last = 0;
+            if (juce::Time::getMillisecondCounter() - last < 1500) return;
+            last = juce::Time::getMillisecondCounter();
+            dragHandle.onStartDrag();
+        }
+    };
+    addAndMakeVisible (dragHandle);
+
+    status.setFont (boldFont (13.0f));
+    status.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (status);
+
+    proc.addChangeListener (this);
+    proc.settings.addListener (this);
+    setSize (1000, 888);   // last, once every control exists
+    refreshRecipes();
+    refreshAll();
+    selectEffect (selected);
+    startTimerHz (30);
+}
+
+VoxEditor::~VoxEditor()
+{
+    proc.removeChangeListener (this);
+    proc.settings.removeListener (this);
+    setLookAndFeel (nullptr);
+}
+
+void VoxEditor::paint (juce::Graphics& g)
+{
+    g.fillAll (bg);
+    // header
+    auto top = getLocalBounds().removeFromTop (60).toFloat();
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff140508), 0, 0, bg, 0, top.getBottom(), false));
+    g.fillRect (top);
+    g.setColour (red.withAlpha (0.6f));
+    g.drawHorizontalLine (60, 0, (float) getWidth());
+    g.setFont (boldFont (12.0f));
+    g.setColour (red);
+    g.drawText ("WOLLER", 22, 10, 120, 14, juce::Justification::left);
+    const juce::String title ("VOX EFFECTS");
+    g.setFont (juce::Font (juce::FontOptions (28.0f, juce::Font::bold)).withExtraKerningFactor (0.08f));
+    for (int i = 3; i >= 1; --i)
+    {
+        g.setColour (red.withAlpha (0.12f));
+        g.drawText (title, 22 - i, 22 - i, 400, 34 + 2 * i, juce::Justification::left);
+        g.drawText (title, 22 + i, 22 + i, 400, 34, juce::Justification::left);
+    }
+    g.setColour (red);
+    g.drawText (title, 22, 22, 400, 34, juce::Justification::left);
+
+    // panels
+    auto panelAt = [&] (juce::Rectangle<int> r, const juce::String& label) {
+        g.setColour (panel);
+        g.fillRoundedRectangle (r.toFloat(), 10.0f);
+        g.setColour (line);
+        g.drawRoundedRectangle (r.toFloat(), 10.0f, 1.0f);
+        if (label.isNotEmpty())
+        {
+            g.setFont (boldFont (11.5f));
+            g.setColour (red);
+            g.drawText (label, r.getX() + 14, r.getY() + 8, r.getWidth() - 28, 14, juce::Justification::left);
+        }
+    };
+    panelAt ({ 14, 266, getWidth() - 28, 52 }, {});
+    panelAt ({ 14, 326, getWidth() - 28, 196 }, "EFFECTS   (click the light to switch on, click the name for settings)");
+    panelAt (settingsArea.expanded (0, 0), {});
+    g.setFont (boldFont (11.5f));
+    g.setColour (red);
+    g.drawText ("LENGTH", 28, 266, 80, 52, juce::Justification::centredLeft);
+}
+
+void VoxEditor::resized()
+{
+    const int W = getWidth();
+    recipes.setBounds (W - 470, 14, 200, 32);
+    saveRecipeBtn.setBounds (W - 264, 12, 130, 36);
+    bpmLabel.setBounds (W - 130, 14, 112, 32);
+
+    sourceArea = { 14, 72, W - 28, 186 };
+    sourceView.setBounds (sourceArea.getX(), sourceArea.getY(), sourceArea.getWidth(), 150);
+    browseBtn.setBounds (sourceArea.getRight() - 110, sourceArea.getY() + 152, 110, 34);
+    sourceInfo.setBounds (sourceArea.getX() + 6, sourceArea.getY() + 152, sourceArea.getWidth() - 130, 34);
+
+    auto lr = juce::Rectangle<int> (100, 272, W - 128, 40);
+    const int lw = lr.getWidth() / std::max (1, lengthBtns.size());
+    for (auto* b : lengthBtns) b->setBounds (lr.removeFromLeft (lw));
+
+    auto grid = juce::Rectangle<int> (24, 352, W - 48, 162);
+    const int cols = 4, rows = 4, tw = grid.getWidth() / cols, th = grid.getHeight() / rows;
+    for (int i = 0; i < tiles.size(); ++i)
+        tiles[i]->setBounds (grid.getX() + (i % cols) * tw, grid.getY() + (i / cols) * th, tw - 6, th - 4);
+
+    settingsArea = { 14, 530, W - 28, 110 };
+    settingsTitle.setBounds (settingsArea.getX() + 14, settingsArea.getY() + 4, 260, 20);
+    buildSettingsPanel();
+
+    auto gen = juce::Rectangle<int> (14, 648, W - 28, 44);
+    resetBtn.setBounds (gen.removeFromRight (130));
+    generateBtn.setBounds (gen.removeFromRight (220));
+    summary.setBounds (gen.reduced (8, 0));
+
+    // result
+    const int ry = 698;
+    resultView.setBounds (14, ry, W - 28, 130);
+    auto row = juce::Rectangle<int> (14, ry + 136, W - 28, 44);
+    previewBtn.setBounds (row.removeFromLeft (130));
+    saveBtn.setBounds (row.removeFromLeft (110));
+    dragHandle.setBounds (row.removeFromRight (260));
+    status.setBounds (row.reduced (10, 0));
+}
+
+void VoxEditor::selectEffect (int index)
+{
+    selected = juce::jlimit (0, tiles.size() - 1, index);
+    buildSettingsPanel();
+    refreshTiles();
+}
+
+void VoxEditor::buildSettingsPanel()
+{
+    for (auto& pc : paramCtls)
+    {
+        if (pc->slider) removeChildComponent (pc->slider.get());
+        if (pc->combo) removeChildComponent (pc->combo.get());
+        if (pc->label) removeChildComponent (pc->label.get());
+    }
+    paramCtls.clear();
+    const auto& e = vox::effects()[(size_t) selected];
+    settingsTitle.setText (juce::String (e.name) + " SETTINGS", juce::dontSendNotification);
+    if (settingsArea.isEmpty()) return;
+
+    auto area = settingsArea.reduced (14, 0).withTrimmedTop (22).withTrimmedBottom (6);
+    const int slotW = 170;
+    int x = area.getX();
+    for (auto& pd : e.params)
+    {
+        auto pc = std::make_unique<ParamCtl>();
+        pc->key = pd.key;
+        pc->label = std::make_unique<juce::Label>();
+        pc->label->setText (juce::String (pd.label).toUpperCase(), juce::dontSendNotification);
+        pc->label->setFont (boldFont (11.5f));
+        pc->label->setColour (juce::Label::textColourId, textDim);
+        pc->label->setJustificationType (juce::Justification::centred);
+        if (pd.type == vox::ParamType::Knob)
+        {
+            pc->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            auto* s = pc->slider.get();
+            s->setRange (pd.minV, pd.maxV, (pd.maxV - pd.minV) > 30 ? 1.0 : 0.5);
+            if (pd.key == "pitch.semis" || pd.key == "pitch.step" || pd.key == "formant.amount") s->setRange (pd.minV, pd.maxV, 1.0);
+            s->setTextValueSuffix (pd.suffix);
+            s->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 16);
+            s->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            s->setDoubleClickReturnValue (true, pd.def);
+            s->setValue (proc.getSetting (pd.key), juce::dontSendNotification);
+            s->onValueChange = [this, s, key = pd.key] { if (! updatingUi) proc.setSetting (key, s->getValue()); };
+            s->setBounds (x, area.getY() - 4, slotW - 16, 66);
+            pc->label->setBounds (x, area.getY() + 62, slotW - 16, 18);
+            addAndMakeVisible (s);
+        }
+        else
+        {
+            pc->combo = std::make_unique<juce::ComboBox>();
+            auto* c = pc->combo.get();
+            for (size_t i = 0; i < pd.choices.size(); ++i) c->addItem (pd.choices[i], (int) i + 1);
+            c->setSelectedId ((int) proc.getSetting (pd.key) + 1, juce::dontSendNotification);
+            c->onChange = [this, c, key = pd.key] { if (! updatingUi) proc.setSetting (key, c->getSelectedId() - 1); };
+            c->setBounds (x, area.getY() + 18, slotW - 16, 32);
+            pc->label->setBounds (x, area.getY() + 60, slotW - 16, 18);
+            addAndMakeVisible (c);
+        }
+        addAndMakeVisible (pc->label.get());
+        paramCtls.push_back (std::move (pc));
+        x += slotW;
+    }
+    // a short hint for the selected effect
+    static const std::map<std::string, juce::String> hints = {
+        { "trim", "Cuts silence from the start and end of the vocal before anything else." },
+        { "chop", "Equal time slices, each repeated to fill the LENGTH." },
+        { "shuffle", "Mixes up the slice order. GENERATE gives a new order each time." },
+        { "halfdbl", "Half doubles the length. Double plays the pattern twice." },
+        { "reverse", "Each slice backwards, or the whole result." },
+        { "freeze", "Holds one tiny moment of the vocal as a long drone." },
+        { "pitch", "Step makes each repeat climb (needs CHOP)." },
+        { "formant", "Deeper or squeakier voice without changing the note." },
+        { "harmony", "Adds pitched layers for a thicker, choir-like sound." },
+        { "stutter", "Quick retriggers. Ramp adds a roll into the end." },
+        { "gate", "Rhythmic volume chops, locked to the beat." },
+        { "robot", "Metallic, vocoder-like tone. Tone sets the robot's note." },
+        { "shatter", "Distortion + bitcrush + megaphone + huge space." },
+        { "leadin", "Swell/roll into the vocal. The vocal lands on a bar line." },
+        { "tapestop", "Slows down and drops in pitch at the end." } };
+    if (x < settingsArea.getRight() - 200)
+    {
+        auto pc = std::make_unique<ParamCtl>();
+        pc->label = std::make_unique<juce::Label>();
+        pc->label->setText (hints.at (e.id), juce::dontSendNotification);
+        pc->label->setFont (juce::Font (juce::FontOptions (13.5f)));
+        pc->label->setColour (juce::Label::textColourId, textDim);
+        pc->label->setJustificationType (juce::Justification::centredLeft);
+        pc->label->setBounds (x + 10, area.getY(), settingsArea.getRight() - x - 30, area.getHeight());
+        pc->label->setMinimumHorizontalScale (1.0f);
+        addAndMakeVisible (pc->label.get());
+        paramCtls.push_back (std::move (pc));
+    }
+}
+
+void VoxEditor::refreshTiles()
+{
+    for (int i = 0; i < tiles.size(); ++i)
+    {
+        tiles[i]->on = proc.getSetting (vox::effects()[(size_t) i].id + ".on") > 0.5;
+        tiles[i]->selected = i == selected;
+        tiles[i]->repaint();
+    }
+}
+
+void VoxEditor::refreshLength()
+{
+    const int li = (int) proc.getSetting ("length");
+    for (int i = 0; i < lengthBtns.size(); ++i) lengthBtns[i]->setToggleState (i == li, juce::dontSendNotification);
+}
+
+void VoxEditor::refreshRecipes()
+{
+    const juce::ScopedValueSetter<bool> sv (updatingUi, true);
+    recipes.clear (juce::dontSendNotification);
+    const auto names = proc.getRecipeNames();
+    recipes.addSectionHeading ("STARTER");
+    for (int i = 0; i < names.size(); ++i)
+    {
+        if (i == proc.numBuiltInRecipes()) recipes.addSectionHeading ("MY RECIPES");
+        recipes.addItem (names[i], i + 1);
+    }
+}
+
+void VoxEditor::refreshAll()
+{
+    const juce::ScopedValueSetter<bool> sv (updatingUi, true);
+    refreshTiles();
+    refreshLength();
+    for (auto& pc : paramCtls)
+    {
+        if (pc->slider) pc->slider->setValue (proc.getSetting (pc->key), juce::dontSendNotification);
+        if (pc->combo) pc->combo->setSelectedId ((int) proc.getSetting (pc->key) + 1, juce::dontSendNotification);
+    }
+
+    const auto res = proc.getResult();
+    sourceView.audio = proc.hasSource() ? &proc.getSourceAudio() : nullptr;
+    sourceView.sampleRate = proc.getRenderSampleRate();
+    if (res && proc.hasSource())
+    {
+        const bool trimShown = proc.getSetting ("trim.on") > 0.5 || proc.getSetting ("leadin.on") > 0.5;
+        sourceView.shadeStart = trimShown ? res->trimStart : -1;
+        sourceView.shadeEnd = trimShown ? res->trimEnd : -1;
+        const double spb = res->sampleRate * 60.0 / res->bpm;
+        const double beats = (res->trimEnd - res->trimStart) / spb;
+        sourceInfo.setText (proc.getSourceName() + "   |   " + juce::String (beats, 2) + " beats after trim ("
+                            + juce::String ((res->trimEnd - res->trimStart) / res->sampleRate, 2) + " s)", juce::dontSendNotification);
+    }
+    else
+    {
+        sourceView.shadeStart = sourceView.shadeEnd = -1;
+        sourceInfo.setText (proc.hasSource() ? proc.getSourceName() : "WAV, AIFF, FLAC, MP3 or OGG, up to 60 seconds", juce::dontSendNotification);
+    }
+
+    resultView.audio = res ? &res->audio : nullptr;
+    resultView.sampleRate = res ? res->sampleRate : 44100.0;
+    resultView.bpm = res ? res->bpm : 120.0;
+    resultView.markerSample = res && res->leadBars > 0 ? res->vocalStart : -1;
+    summary.setText (res ? juce::String (res->summary) : juce::String(), juce::dontSendNotification);
+    summary.setColour (juce::Label::textColourId, text);
+    dragHandle.enabled = proc.hasResult();
+    previewBtn.setEnabled (proc.hasResult());
+    saveBtn.setEnabled (proc.hasResult());
+    previewBtn.setButtonText (proc.isPreviewing() ? "STOP" : "PREVIEW");
+    previewBtn.setToggleState (proc.isPreviewing(), juce::dontSendNotification);
+    sourceView.repaint();
+    resultView.repaint();
+    dragHandle.repaint();
+    updateBpm();
+}
+
+void VoxEditor::updateBpm()
+{
+    const auto bpm = proc.getBpm();
+    const bool whole = std::abs (bpm - std::round (bpm)) < 0.05;
+    bpmLabel.setText (juce::String (bpm, whole ? 0 : 1) + " BPM" + (proc.isBpmFromHost() ? "" : " (default)"), juce::dontSendNotification);
+    bpmLabel.setColour (juce::Label::textColourId, proc.isBpmFromHost() ? text : textDim);
+}
+
+void VoxEditor::setStatus (const juce::String& s, bool error)
+{
+    status.setText (s, juce::dontSendNotification);
+    status.setColour (juce::Label::textColourId, error ? red : textDim);
+    statusIsError = error;
+    statusTime = juce::Time::getMillisecondCounter();
+}
+
+void VoxEditor::loadFile (const juce::File& f)
+{
+    juce::String err;
+    if (proc.loadFile (f, err)) setStatus ("Loaded " + f.getFileName() + ". Switch effects on, then PREVIEW.");
+    else setStatus (err, true);
+}
+
+bool VoxEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg")) return true;
+    return false;
+}
+void VoxEditor::fileDragEnter (const juce::StringArray&, int, int) { sourceView.dropHover = true; sourceView.repaint(); }
+void VoxEditor::fileDragExit (const juce::StringArray&) { sourceView.dropHover = false; sourceView.repaint(); }
+void VoxEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    sourceView.dropHover = false;
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg")) { loadFile (juce::File (f)); break; }
+}
+
+void VoxEditor::changeListenerCallback (juce::ChangeBroadcaster*) { refreshAll(); }
+void VoxEditor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) { refreshAll(); }
+
+void VoxEditor::timerCallback()
+{
+    updateBpm();
+    const double ph = proc.getPreviewPosition();
+    if (ph != resultView.playhead) { resultView.playhead = ph; resultView.repaint(); }
+    const bool prev = proc.isPreviewing();
+    if (previewBtn.getToggleState() != prev)
+    {
+        previewBtn.setButtonText (prev ? "STOP" : "PREVIEW");
+        previewBtn.setToggleState (prev, juce::dontSendNotification);
+    }
+    if (! statusIsError && statusTime != 0 && juce::Time::getMillisecondCounter() - statusTime > 8000) { status.setText ({}, juce::dontSendNotification); statusTime = 0; }
+}
