@@ -146,6 +146,44 @@ int main()
             CHECK (rl.trimStart > sr * 0.24, "lead in did not snap to transient with trim off");
         }
 
+
+        // ---------- v1.3: Pre Stutter ----------
+        for (int v = 1; v <= 11; ++v)
+            for (int rate = 0; rate < 3; ++rate)
+                for (int gap = 0; gap < 2; ++gap)
+                {
+                    Settings t = Settings::defaults();
+                    t.set ("prestutter.on", 1); t.set ("prestutter.variance", v); t.set ("prestutter.rate", rate); t.set ("prestutter.gap", gap);
+                    t.set ("prestutter.piece", 2);   // fixed 1/16 piece so hit edges are predictable
+                    auto rp = render (src, sr, bpm, t, 1);
+                    static const double stepBeats[3] = { 0.5, 0.25, 0.125 };
+                    const int S = (int) std::round (preStutterSteps (v, gap == 1) * stepBeats[rate] * spb);
+                    CHECK (sane (rp), "prestutter %d not sane", v);
+                    CHECK (rp.vocalStart > 0 && std::abs (std::fmod (rp.vocalStart, bar)) < 1.0 && rp.vocalStart >= S, "prestutter %d rate %d: vocal not on a bar line", v, rate);
+                    // first sound in the file = exactly where the stutter should start
+                    int first = -1;
+                    for (int i = 0; i < rp.audio.size(); ++i) if (std::abs (rp.audio.ch[0][(size_t) i]) > 0.01f) { first = i; break; }
+                    CHECK (first >= 0 && std::abs (first - (rp.vocalStart - S)) < sr * 0.004, "prestutter %d rate %d gap %d starts at %d, expected %d", v, rate, gap, first, rp.vocalStart - S);
+                    // gap before word: the last step before the vocal is silent when gap is on
+                    if (gap == 1)
+                    {
+                        double e = 0;
+                        const int stepS = (int) (stepBeats[rate] * spb);
+                        for (int i = rp.vocalStart - stepS + (int) (sr * 0.002); i < rp.vocalStart - (int) (sr * 0.001); ++i) e = std::max (e, (double) std::abs (rp.audio.ch[0][(size_t) i]));
+                        CHECK (e < 1e-3, "prestutter %d: gap before word not silent (%.4f)", v, e);
+                    }
+                    if (rate == 1 && gap == 1)
+                        std::printf ("  pre stutter %2d: %-46s %2d steps, vocal at bar %d\n", v, preStutterText (v, true).c_str(), preStutterSteps (v, true), rp.leadBars + 1);
+                }
+        {
+            // Auto piece, pitch rise, build, with Lead In + Shatter + Tail: vocal still lands on the bar line
+            Settings t = Settings::defaults();
+            t.set ("prestutter.on", 1); t.set ("prestutter.variance", 11); t.set ("prestutter.rise", 7); t.set ("prestutter.build", 80);
+            t.set ("leadin.on", 1); t.set ("leadin.length", 2); t.set ("shatter.on", 1); t.set ("tailout.on", 1); t.set ("trim.on", 0);
+            auto rp = render (src, sr, bpm, t, 1);
+            CHECK (sane (rp) && rp.vocalStart == (int) std::round (2 * bar) && rp.trimStart > sr * 0.24, "prestutter + 2-bar lead in: vocal at bar 3, trimmed to transient");
+            std::printf ("  combo: %s [%s]\n", rp.summary.c_str(), rp.tag.c_str());
+        }
         // ---------- v1.2: Stretch ----------
         for (int li = 1; li < 6; ++li)
             for (int st = 0; st < 3; ++st)

@@ -219,9 +219,9 @@ void EffectTile::paint (juce::Graphics& g)
         g.setColour (textDim.withAlpha (0.6f));
         g.drawEllipse (led, 1.2f);
     }
-    g.setFont (boldFont (14.0f));
+    g.setFont (boldFont (13.5f));
     g.setColour (on ? juce::Colours::white : textDim);
-    g.drawText (name, getLocalBounds().withTrimmedLeft (36).withTrimmedRight (6), juce::Justification::centredLeft);
+    g.drawFittedText (name, getLocalBounds().withTrimmedLeft (34).withTrimmedRight (4), juce::Justification::centredLeft, 1, 0.75f);
 }
 
 void EffectTile::mouseUp (const juce::MouseEvent& e)
@@ -487,12 +487,12 @@ void VoxEditor::resized()
     for (auto* b : lengthBtns) b->setBounds (lr.removeFromLeft (lw));
 
     auto grid = juce::Rectangle<int> (24, 352, W - 48, 162);
-    const int cols = 6, rows = 3, tw = grid.getWidth() / cols, th = grid.getHeight() / rows;
+    const int cols = 7, rows = 3, tw = grid.getWidth() / cols, th = grid.getHeight() / rows;
     for (int i = 0; i < tiles.size(); ++i)
         tiles[i]->setBounds (grid.getX() + (i % cols) * tw, grid.getY() + (i / cols) * th, tw - 6, th - 4);
 
     settingsArea = { 14, 530, W - 28, 110 };
-    settingsTitle.setBounds (settingsArea.getX() + 14, settingsArea.getY() + 4, 260, 20);
+    settingsTitle.setBounds (settingsArea.getX() + 14, settingsArea.getY() + 4, settingsArea.getWidth() - 28, 20);
     buildSettingsPanel();
 
     auto gen = juce::Rectangle<int> (14, 648, W - 28, 44);
@@ -532,7 +532,7 @@ void VoxEditor::buildSettingsPanel()
     }
     paramCtls.clear();
     const auto& e = vox::effects()[(size_t) selected];
-    settingsTitle.setText (juce::String (e.name) + " SETTINGS", juce::dontSendNotification);
+    updateSettingsTitle();
     if (settingsArea.isEmpty()) return;
 
     auto area = settingsArea.reduced (14, 0).withTrimmedTop (22).withTrimmedBottom (6);
@@ -552,7 +552,8 @@ void VoxEditor::buildSettingsPanel()
             pc->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
             auto* s = pc->slider.get();
             s->setRange (pd.minV, pd.maxV, (pd.maxV - pd.minV) > 30 ? 1.0 : 0.5);
-            if (pd.key == "pitch.semis" || pd.key == "pitch.step" || pd.key == "formant.amount") s->setRange (pd.minV, pd.maxV, 1.0);
+            if (pd.key == "pitch.semis" || pd.key == "pitch.step" || pd.key == "formant.amount" || pd.key == "prestutter.variance" || pd.key == "prestutter.rise" || pd.key == "key")
+                s->setRange (pd.minV, pd.maxV, 1.0);
             s->setTextValueSuffix (pd.suffix);
             s->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 16);
             s->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
@@ -596,6 +597,7 @@ void VoxEditor::buildSettingsPanel()
         { "gate", "Rhythmic volume chops, locked to the beat." },
         { "robot", "Metallic, vocoder-like tone. Tone sets the robot's note." },
         { "shatter", "Distortion + bitcrush + megaphone + huge space." },
+        { "prestutter", "Stutters the first piece of the word before it plays." },
         { "leadin", "Swell/roll into the vocal. The vocal lands on a bar line." },
         { "tapestop", "Slows down and drops in pitch at the end." } };
     if (x < settingsArea.getRight() - 200)
@@ -676,6 +678,7 @@ void VoxEditor::refreshAll()
     resultView.sampleRate = res ? res->sampleRate : 44100.0;
     resultView.bpm = res ? res->bpm : 120.0;
     resultView.markerSample = res && res->leadBars > 0 ? res->vocalStart : -1;
+    updateSettingsTitle();
     keySlider.setValue (proc.getSetting ("key"), juce::dontSendNotification);
     naturalBtn.setToggleState (proc.getSetting ("key.natural") > 0.5, juce::dontSendNotification);
     if (res && proc.hasSource())
@@ -699,6 +702,16 @@ void VoxEditor::refreshAll()
     resultView.repaint();
     dragHandle.repaint();
     updateBpm();
+}
+
+void VoxEditor::updateSettingsTitle()
+{
+    const auto& e = vox::effects()[(size_t) selected];
+    juce::String t = juce::String (e.name) + " SETTINGS";
+    if (e.id == "prestutter")   // live preview of the pattern
+        t << "      " << juce::String::fromUTF8 (vox::preStutterText ((int) std::lround (proc.getSetting ("prestutter.variance")),
+                                                                      proc.getSetting ("prestutter.gap") > 0.5).c_str());
+    settingsTitle.setText (t, juce::dontSendNotification);
 }
 
 void VoxEditor::updateResultInfo()

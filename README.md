@@ -1,6 +1,6 @@
-# VOX Effects (WOLLER): v1.2.0
+# VOX Effects (WOLLER): v1.3.0
 
-Drop in a vocal, set its key, switch on any mix of 18 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
+Drop in a vocal, set its key, switch on any mix of 19 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
 ![VOX Effects](screenshot.png)
 
@@ -16,9 +16,9 @@ Drop in a vocal, set its key, switch on any mix of 18 effects, press **Generate*
 
 The plugin reads Ableton's tempo, so chops and the Lead In always fit your project. If you change the tempo, the result re-renders.
 
-## The 18 effects (they always run in this order)
+## The 19 effects (they always run in this order)
 
-**Trim → Key → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Telephone → Shatter → Lead In → Tape Stop → Tail Out**
+**Trim → Key → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Telephone → Shatter → Pre Stutter → Lead In → Tape Stop → Tail Out**
 
 | Effect | What it does | Settings |
 |---|---|---|
@@ -37,11 +37,23 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 | **Robot** | Metallic, vocoder-like tone. | Tone, Mix |
 | **Telephone** | Phone or radio speaker. Landline is the classic thin sound, Cell is crunchy with dropouts, Walkie-talkie is harsh with a squelch at the start and end, and Old radio is warm and muffled with crackle. | Type, Drive, Noise, Mix |
 | **Shatter** | Distortion, bitcrush, a megaphone filter and a huge reverb/delay (the Crystal Castles–style sound). | Amount, Crush, Space, Mix |
+| **Pre Stutter** | Stutters the first piece of the word before the full word plays ("ro · rororo · rock"). The settings title shows the pattern live as you turn **Variance** (1–11, see below). The full word lands on a bar line, and a Lead In swell can rise underneath the stutters. | Variance, Rate, Piece Size (Auto finds the end of the first sound), Build, Gap Before Word, Pitch Rise |
 | **Lead In** | Swell (reverse reverb), Roll, or Both into the vocal, built from the processed vocal. It always snaps to the vocal's first transient, so there's no gap. | Style, Length, Reverb Size, Rise Curve, Source Size |
 | **Tape Stop** | Slows down and drops in pitch at the end. | Length, Curve |
 | **Tail Out** | Echo or reverb ringing out after the vocal. It adds 1 beat to 4 bars and always fades fully to silence. **Last word** throws only the final word or slice into the echo, like a DJ echo-out; **Whole vocal** puts it on everything. | Style, Tail Length, Echo Time, Feedback, Size, Darken, Feed |
 
-**Lead In and bar lines:** the lead-in is always padded to whole bars, so the vocal hits exactly on a bar line. The white **VOCAL** line on the result shows where, and the file name says it too, for example `hello_VOX_shatter-leadin_vocal-at-bar3.wav`. In Ableton, drop the clip that many bars before where the vocal should land.
+**Pre Stutter Variance** (· = a one-step gap):
+
+| | Pattern | | Pattern |
+|---|---|---|---|
+| 1 | ro · rock | 7 | rororo · rororo · rock |
+| 2 | roro · rock | 8 | ro · rororo · rororo · rock |
+| 3 | rororo · rock | 9 | roro · rororo · rorororo · rock |
+| 4 | ro · rororo · rock | 10 | ro · roro · rororo · rorororo · rock |
+| 5 | roro · rororo · rock | 11 | ro · roro · rororo · fast 1/32 roll · rock |
+| 6 | ro · roro · rororo · rock | | |
+
+**Lead In, Pre Stutter and bar lines:** the space in front of the vocal is always padded to whole bars, so the vocal hits exactly on a bar line. The white **VOCAL** line on the result shows where, and the file name says it too, for example `hello_VOX_shatter-leadin_vocal-at-bar3.wav`. In Ableton, drop the clip that many bars before where the vocal should land.
 
 **Trim sensitivity** goes from −70 dB to −3 dB, measured against the loudest part of the vocal. A number closer to 0 cuts more: around −45 dB removes only silence, around −20 dB removes quiet room noise, and −12 dB to −3 dB removes loud breaths or noise in front of the vocal. At those high settings, soft starts like "h" or "s" can get cut too, so watch the greyed-out area on the source waveform while you turn it. Sensitivity also applies to the End trim; switch End off if it cuts your tail.
 
@@ -87,6 +99,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.3.0:** New effect Pre Stutter, with 11 Variance patterns, Rate, Auto piece detection, Build, Gap Before Word and Pitch Rise. The effects grid is now 7 × 3.
 - **v1.2.0:** New effects Stretch, Telephone and Tail Out. Half/Dbl became Speed, with Triple and Quad added. A KEY control with Natural voice and note display sits next to Generate. Smoother pitch and time processing (WSOLA) for Key, Pitch, Harmony, Stretch and Speed. Rendering moved to a background thread. The effects grid is now 6 × 3.
 - **v1.1.0:** Trim sensitivity now goes up to −3 dB (it was −20 dB), so loud breaths and noise before the vocal can be removed. Added the 8 bars length. The version number now shows next to WOLLER.
 - **v1.0.0:** First release with 15 effects, recipes, Save and drag-out.

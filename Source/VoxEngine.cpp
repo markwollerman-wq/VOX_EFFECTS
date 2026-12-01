@@ -527,10 +527,11 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
 
     // ---------------- 1. TRIM (on the root sample) ----------------
     const bool leadOn = s.on ("leadin");
+    const bool frontOn = leadOn || s.on ("prestutter");   // both need the vocal to start right on its first sound
     int ts = 0, te = source.size();
     if (s.on ("trim"))
-        findTrim (source, sr, s.get ("trim.sens"), s.geti ("trim.start") == 1 || leadOn, s.geti ("trim.end") == 1, ts, te);
-    else if (leadOn)
+        findTrim (source, sr, s.get ("trim.sens"), s.geti ("trim.start") == 1 || frontOn, s.geti ("trim.end") == 1, ts, te);
+    else if (frontOn)
     {
         int dummyEnd;
         findTrim (source, sr, -45.0, true, false, ts, dummyEnd);
@@ -1094,8 +1095,88 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         tags.push_back ("shatter");
     }
 
-    // ---------------- 14. LEAD IN ----------------
+    // ---------------- PRE STUTTER ----------------
+    // Builds the stutter that plays in front of the vocal ("ro · rororo · rock"). Placed together with Lead In below.
     int vocalStart = 0, leadBars = 0;
+    Audio stutAudio, leadAudio;
+    if (s.on ("prestutter"))
+    {
+        static const double rates[3] = { 0.5, 0.25, 0.125 };      // step length in beats: 1/8, 1/16, 1/32
+        static const double pieces[4] = { 0.0, 0.125, 0.25, 0.5 }; // piece size in beats (0 = Auto)
+        const int variance = std::clamp ((int) std::lround (s.get ("prestutter.variance")), 1, 11);
+        const bool gapOn = s.geti ("prestutter.gap") == 1;
+        const double stepLen = spb * rates[std::clamp (s.geti ("prestutter.rate"), 0, 2)];
+        const auto& groups = preStutterGroups (variance);
+        const int totalSteps = preStutterSteps (variance, gapOn);
+        const int onset = firstLoud (a, 0.03f);
+        const int avail = a.size() - onset;
+
+        // how much of the word each stutter grabs
+        int piece;
+        const int pieceIdx = std::clamp (s.geti ("prestutter.piece"), 0, 3);
+        if (pieceIdx > 0) piece = (int) (spb * pieces[pieceIdx]);
+        else
+        {
+            // Auto: the end of the first sound = the first clear dip in loudness 40-250 ms after the start
+            piece = (int) (spb * 0.25);
+            const int win = std::max (16, (int) (sr * 0.005));
+            const int from = (int) (sr * 0.04), to = std::min (avail - win, (int) (sr * 0.25));
+            float maxSoFar = 0.0f;
+            std::vector<float> env;
+            for (int p = 0; p + win <= std::min (avail, to + win); p += win)
+            {
+                double e = 0;
+                for (int i = 0; i < win; ++i) e += 0.5 * (std::pow (a.ch[0][(size_t) (onset + p + i)], 2) + std::pow (a.ch[1][(size_t) (onset + p + i)], 2));
+                env.push_back ((float) std::sqrt (e / win));
+            }
+            for (int k = 1; k + 1 < (int) env.size(); ++k)
+            {
+                maxSoFar = std::max (maxSoFar, env[(size_t) k - 1]);
+                const int pos = k * win;
+                if (pos < from) continue;
+                if (env[(size_t) k] < 0.6f * maxSoFar && env[(size_t) k] <= env[(size_t) k - 1] && env[(size_t) k] <= env[(size_t) k + 1])
+                {
+                    piece = pos;
+                    break;
+                }
+            }
+        }
+        piece = std::max (32, std::min (piece, avail));
+
+        const int S = (int) std::round (totalSteps * stepLen);
+        stutAudio.resize (S);
+        int numHits = 0;
+        for (int gq : groups) numHits += gq < 0 ? 8 : gq;
+        const double build = s.get ("prestutter.build") / 100.0, rise = s.get ("prestutter.rise");
+        const float vocalPeak = std::max (1e-4f, a.peak());
+        double stepPos = 0.0;
+        int hit = 0;
+        for (size_t gi = 0; gi < groups.size(); ++gi)
+        {
+            const bool roll = groups[gi] < 0;
+            const int hits = roll ? 8 : groups[gi];
+            const double hitLen = roll ? stepLen * 0.5 : stepLen;
+            // the piece, pitched for this group (Pitch Rise: each group a little higher, the word stays normal)
+            const int len = std::max (16, std::min (piece, (int) hitLen));
+            Audio chunk;
+            chunk.resize (len);
+            for (int c = 0; c < 2; ++c) std::copy (a.ch[c].begin() + onset, a.ch[c].begin() + onset + len, chunk.ch[c].begin());
+            if (rise > 0.0) pitchShift (chunk, sr, rise * (double) (gi + 1) / (double) groups.size());
+            for (auto& c : chunk.ch) fadeEdges (c, 0, len, std::max (4, (int) (sr * 0.0005)), std::min (len / 3, std::max (8, (int) (sr * 0.004))));
+            for (int h = 0; h < hits; ++h, ++hit)
+            {
+                const int at = (int) std::round (stepPos + h * hitLen);
+                const float g = (float) (1.0 - build + build * (numHits > 1 ? (double) hit / (numHits - 1) : 1.0));
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < len && at + i < S; ++i) stutAudio.ch[c][(size_t) (at + i)] += chunk.ch[c][(size_t) i] * g;
+            }
+            stepPos += hits * hitLen + stepLen;   // one-step gap after each group
+        }
+        (void) vocalPeak;
+        tags.push_back ("prestutter" + std::to_string (variance));
+    }
+
+    // ---------------- 14. LEAD IN ----------------
     if (leadOn)
     {
         static const double leadLens[3] = { 0.5, 1.0, 2.0 };
@@ -1103,8 +1184,6 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         const double barsLead = leadLens[std::clamp (s.geti ("leadin.length"), 0, 2)];
         const int style = s.geti ("leadin.style");   // 0 swell, 1 roll, 2 both
         const int leadLen = (int) std::round (barsLead * bar);
-        leadBars = (int) std::ceil (barsLead);
-        const int prefix = (int) std::round (leadBars * bar);
         const int onset = firstLoud (a, 0.03f);
         const int chunkLen = std::max (1, std::min (a.size() - onset, std::max (64, (int) (spb * srcSizes[std::clamp (s.geti ("leadin.source"), 0, 3)]))));
         const double curve = 1.0 + s.get ("leadin.curve") / 100.0 * 4.0;
@@ -1168,16 +1247,27 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         // tiny fade so the lead-in flows straight into the transient with no click
         for (auto& c : lead.ch) fadeEdges (c, 0, leadLen, (int) (sr * 0.01), (int) (sr * 0.002));
 
+        leadAudio = std::move (lead);
+        tags.push_back ("leadin");
+    }
+
+    // ---------------- place Pre Stutter + Lead In in front of the vocal ----------------
+    // Both end exactly where the vocal starts; the front is padded to whole bars so the vocal lands on a bar line.
+    if (stutAudio.size() > 0 || leadAudio.size() > 0)
+    {
+        const int front = std::max (stutAudio.size(), leadAudio.size());
+        leadBars = std::max (1, (int) std::ceil (front / bar - 1e-6));
+        const int prefix = (int) std::round (leadBars * bar);
         Audio out;
         out.resize (prefix + a.size());
         for (int c = 0; c < 2; ++c)
         {
-            for (int i = 0; i < leadLen; ++i) out.ch[c][(size_t) (prefix - leadLen + i)] = lead.ch[c][(size_t) i];
+            for (int i = 0; i < leadAudio.size(); ++i) out.ch[c][(size_t) (prefix - leadAudio.size() + i)] += leadAudio.ch[c][(size_t) i];
+            for (int i = 0; i < stutAudio.size(); ++i) out.ch[c][(size_t) (prefix - stutAudio.size() + i)] += stutAudio.ch[c][(size_t) i];
             for (int i = 0; i < a.size(); ++i) out.ch[c][(size_t) (prefix + i)] += a.ch[c][(size_t) i];
         }
         a = std::move (out);
         vocalStart = prefix;
-        tags.push_back ("leadin");
     }
 
     // ---------------- 15. TAPE STOP ----------------
@@ -1312,7 +1402,9 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         R.summary = buf;
     }
     if (s.on ("tailout")) R.summary += " + tail";
-    if (leadOn) R.summary += " + lead in, vocal at bar " + std::to_string (leadBars + 1);
+    if (s.on ("prestutter")) R.summary += " + pre stutter";
+    if (leadOn) R.summary += " + lead in";
+    if (vocalStart > 0) R.summary += ", vocal at bar " + std::to_string (leadBars + 1);
 
     for (size_t i = 0; i < tags.size(); ++i) R.tag += (i ? "-" : "") + tags[i];
     if (R.tag.empty()) R.tag = "trim";

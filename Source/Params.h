@@ -35,6 +35,37 @@ inline ParamDef choice (const std::string& k, const std::string& l, std::vector<
     return { k, l, ParamType::Choice, 0.0, (double) c.size() - 1, (double) d, std::move (c), "" };
 }
 
+// Pre Stutter patterns: groups of hits, -1 = a fast roll (8 hits at double speed, 4 steps long).
+inline const std::vector<int>& preStutterGroups (int variance)
+{
+    static const std::vector<std::vector<int>> g = {
+        { 1 }, { 2 }, { 3 }, { 1, 3 }, { 2, 3 }, { 1, 2, 3 }, { 3, 3 }, { 1, 3, 3 }, { 2, 3, 4 }, { 1, 2, 3, 4 }, { 1, 2, 3, -1 } };
+    return g[(size_t) std::max (0, std::min (10, variance - 1))];
+}
+
+// Total length in steps (gaps between groups, plus one before the word if gap is on).
+inline int preStutterSteps (int variance, bool gapBeforeWord)
+{
+    const auto& g = preStutterGroups (variance);
+    int steps = 0;
+    for (int n : g) steps += n < 0 ? 4 : n;
+    return steps + (int) g.size() - 1 + (gapBeforeWord ? 1 : 0);
+}
+
+// Text preview, e.g. "ro · rororo · ROCK".
+inline std::string preStutterText (int variance, bool gapBeforeWord)
+{
+    std::string t;
+    const auto& g = preStutterGroups (variance);
+    for (size_t i = 0; i < g.size(); ++i)
+    {
+        if (i) t += " \u00b7 ";
+        if (g[i] < 0) t += "rorororororororo";
+        else for (int k = 0; k < g[i]; ++k) t += "ro";
+    }
+    return t + (gapBeforeWord ? " \u00b7 ROCK" : "-ROCK");
+}
+
 inline const std::vector<std::string>& lengthChoices()
 {
     static const std::vector<std::string> c = { "Original", "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars" };
@@ -81,6 +112,12 @@ inline const std::vector<EffectDef>& effects()
                                   knob ("shatter.crush", "Crush", 0, 100, 40, " %"),
                                   knob ("shatter.space", "Space", 0, 100, 50, " %"),
                                   knob ("shatter.mix", "Mix", 0, 100, 100, " %") } },
+        { "prestutter", "PRE STUTTER", { knob ("prestutter.variance", "Variance", 1, 11, 3, ""),
+                                         choice ("prestutter.rate", "Rate", { "1/8", "1/16", "1/32" }, 1),
+                                         choice ("prestutter.piece", "Piece Size", { "Auto", "1/32", "1/16", "1/8" }, 0),
+                                         knob ("prestutter.build", "Build", 0, 100, 40, " %"),
+                                         choice ("prestutter.gap", "Gap Before Word", { "Off", "On" }, 1),
+                                         knob ("prestutter.rise", "Pitch Rise", 0, 12, 0, " st") } },
         { "leadin", "LEAD IN", { choice ("leadin.style", "Style", { "Swell", "Roll", "Both" }, 2),
                                  choice ("leadin.length", "Length", { "1/2 bar", "1 bar", "2 bars" }, 1),
                                  knob ("leadin.size", "Reverb Size", 0, 100, 80, " %"),

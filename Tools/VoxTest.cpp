@@ -212,8 +212,13 @@ int main (int argc, char** argv)
     p.generate (false);
     settle (p);
     snapshot (p, 14, outDir.getChildFile ("screenshot.png"));
-    snapshot (p, 15, outDir.getChildFile ("screenshot_leadin.png"));
-    snapshot (p, 17, outDir.getChildFile ("screenshot_tailout.png"));
+    snapshot (p, 16, outDir.getChildFile ("screenshot_leadin.png"));
+    snapshot (p, 18, outDir.getChildFile ("screenshot_tailout.png"));
+    p.setSetting ("prestutter.on", 1);
+    p.setSetting ("prestutter.variance", 6);
+    settle (p);
+    check (p.getResult()->vocalStart > 0 && p.makeFileName().contains ("prestutter6"), "pre stutter in the plugin: " + p.makeFileName());
+    snapshot (p, 15, outDir.getChildFile ("screenshot_prestutter.png"));
     p.setSetting ("trim.sens", -10);
     p.generate (false);
     settle (p);

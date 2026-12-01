@@ -120,6 +120,7 @@ private:
     juce::TextButton naturalBtn { "NATURAL VOICE" };
     bool lastRendering = false;
     void updateResultInfo();
+    void updateSettingsTitle();
     DragHandle dragHandle;
     std::unique_ptr<juce::FileChooser> chooser;
     bool updatingUi = false, statusIsError = false;
