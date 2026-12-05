@@ -70,7 +70,10 @@ int main()
         auto r = render (src, sr, bpm, s, 1);
         std::printf ("  trim only: %d -> %d samples (%.3f s), %s\n", src.size(), r.audio.size(), r.audio.size() / sr, r.summary.c_str());
         CHECK (std::abs (r.trimStart - sr * 0.25) < sr * 0.004, "trim start %d", r.trimStart);
-        CHECK (std::abs (r.audio.size() - spb) < 2, "original length should snap to 1 beat (%d vs %.0f)", r.audio.size(), spb);
+        {
+            const int L = r.trimEnd - r.trimStart, six = (int) std::round (spb / 4);
+            CHECK (r.audio.size() >= L - 1 && r.audio.size() - L < six + 2, "original length rounds UP to the next 1/16 (%d for %d)", r.audio.size(), L);
+        }
 
         // Chop to every length
         s.set ("chop.on", 1);
@@ -147,6 +150,40 @@ int main()
         }
 
 
+
+        // ---------- v1.3.1: high Sensitivity must not shave the end ----------
+        {
+            // a word with a long natural fade-out (the tail of "o")
+            Audio t = src;
+            const int tailStart = (int) (sr * 0.62), tailLen = (int) (sr * 0.15);
+            double ph = 0;
+            for (int i = 0; i < tailLen && tailStart + i < t.size(); ++i)
+            {
+                ph += 150.0 / sr;
+                const float v = (float) (0.35 * std::sin (2 * M_PI * ph) * std::pow (1.0 - (double) i / tailLen, 3.0));
+                t.ch[0][(size_t) (tailStart + i)] = t.ch[1][(size_t) (tailStart + i)] = v;
+            }
+            int s45, e45, s6, e6;
+            findTrim (t, sr, -45.0, true, true, s45, e45);
+            findTrim (t, sr, -6.0, true, true, s6, e6);
+            std::printf ("  end trim: -45 dB -> ends %.3f s, -6 dB -> ends %.3f s (tail fades out by %.3f s)\n", e45 / sr, e6 / sr, (tailStart + tailLen) / sr);
+            CHECK (e6 == e45, "Sensitivity must not change the end (%d vs %d)", e6, e45);
+            CHECK (e6 >= tailStart + tailLen * 0.85, "end trim cut the fading tail (%.3f s)", e6 / sr);
+            CHECK (s6 > s45, "Sensitivity still moves the start");
+            // full render, Original length, no chop: nothing of the tail is lost
+            Settings st = Settings::defaults();
+            st.set ("trim.sens", -6);
+            auto rr = render (t, sr, bpm, st, 1);
+            CHECK (rr.audio.size() >= rr.trimEnd - rr.trimStart - 1, "Original length cut the vocal (%d < %d)", rr.audio.size(), rr.trimEnd - rr.trimStart);
+            // compare shapes (the safety limiter may turn the whole file down a little)
+            const int tailInOut = tailStart - rr.trimStart, n70 = (int) (tailLen * 0.7);
+            double num = 0, den = 1e-12;
+            for (int i = tailInOut; i < tailInOut + n70; ++i) { num += rr.audio.ch[0][(size_t) i] * t.ch[0][(size_t) (i + rr.trimStart)]; den += std::pow (t.ch[0][(size_t) (i + rr.trimStart)], 2); }
+            const double gsc = num / den;
+            double resid = 0;
+            for (int i = tailInOut; i < tailInOut + n70; ++i) resid = std::max (resid, std::abs (rr.audio.ch[0][(size_t) i] - gsc * t.ch[0][(size_t) (i + rr.trimStart)]));
+            CHECK (gsc > 0.8 && resid < 1e-3, "tail changed in the output (gain %.3f, residual %.5f)", gsc, resid);
+        }
         // ---------- v1.3: Pre Stutter ----------
         for (int v = 1; v <= 11; ++v)
             for (int rate = 0; rate < 3; ++rate)
@@ -203,8 +240,9 @@ int main()
             t = Settings::defaults();
             t.set ("stretch.on", 1); t.set ("stretch.mode", 1); t.set ("stretch.amount", 3);   // x4, no chop
             rs = render (src, sr, bpm, t, 1);
-            const double expBeats = std::ceil (4.0 * (render (src, sr, bpm, Settings::defaults(), 1).trimEnd - render (src, sr, bpm, Settings::defaults(), 1).trimStart) / spb - 0.15);
-            CHECK (std::abs (rs.audio.size() - expBeats * spb) <= 2, "stretch x4 = %.0f whole beats (%.3f)", expBeats, rs.audio.size() / spb);
+            const auto r0 = render (src, sr, bpm, Settings::defaults(), 1);
+            const double six = spb / 4.0, expLen = std::ceil (4.0 * (r0.trimEnd - r0.trimStart) / six - 1e-6) * six;
+            CHECK (std::abs (rs.audio.size() - expLen) <= 3, "stretch x4 rounds up to the next 1/16 (%.3f vs %.3f beats)", rs.audio.size() / spb, expLen / spb);
         }
         // ---------- v1.2: Speed ----------
         for (int m = 0; m < 4; ++m)
@@ -312,7 +350,7 @@ int main()
             Settings t = Settings::defaults();
             t.set ("shatter.on", 1);
             auto rs = render (src, sr, bpm, t, 1);
-            CHECK (sane (rs) && std::abs (rs.audio.size() - spb) < 2, "shatter only length");
+            CHECK (sane (rs) && rs.audio.size() >= rs.trimEnd - rs.trimStart - 1, "shatter only never cuts the vocal");
         }
         // determinism
         auto r1 = render (src, sr, bpm, all, 42), r2 = render (src, sr, bpm, all, 42);

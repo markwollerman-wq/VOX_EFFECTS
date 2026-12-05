@@ -474,6 +474,8 @@ namespace
 
 float Audio::peak() const { return Audio_peak (*this); }
 
+constexpr double kEndTrimDb = -50.0;   // end trim only removes true silence
+
 void findTrim (const Audio& a, double sr, double sensDb, bool doStart, bool doEnd, int& start, int& end)
 {
     start = 0;
@@ -508,7 +510,15 @@ void findTrim (const Audio& a, double sr, double sensDb, bool doStart, bool doEn
             if (std::abs (a.ch[0][(size_t) i]) >= sthr || std::abs (a.ch[1][(size_t) i]) >= sthr) { s = i; break; }
         start = std::max (0, s - (int) (sr * 0.002));
     }
-    if (doEnd) end = std::min (a.size(), (last + 1) * win + (int) (sr * 0.030));
+    if (doEnd)
+    {
+        // The end uses its own gentle threshold so the Sensitivity knob (start) never shaves the tail of the word.
+        const float endThr = maxRms * (float) std::pow (10.0, kEndTrimDb / 20.0);
+        int lastEnd = last;
+        for (int w = nWin - 1; w >= 0; --w)
+            if (rms[(size_t) w] >= endThr) { lastEnd = w; break; }
+        end = std::min (a.size(), (std::max (last, lastEnd) + 1) * win + (int) (sr * 0.030));
+    }
     if (end <= start) { start = 0; end = a.size(); }
 }
 
@@ -620,11 +630,12 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
 
     double target;
     if (lenIdx == 0)
-        target = (chopOn ? std::max (1.0, std::round (L / spb)) : std::max (1.0, std::ceil (L / spb - 0.15))) * spb;  // a short tail past the beat is faded off
+        target = chopOn ? std::max (1.0, std::round (L / spb)) * spb
+                        : std::max (1.0, std::ceil (L / (spb / 4.0) - 1e-6)) * (spb / 4.0);   // never cut: round up to the next 1/16
     else
     {
         target = lenBars[lenIdx] * bar;
-        if (! chopOn && L > target) target = std::ceil (L / bar - 0.04) * bar;  // never cut a vocal short
+        if (! chopOn && L > target) target = std::ceil (L / bar - 1e-6) * bar;  // never cut a vocal short
     }
 
     // ---------------- 2+3. CHOP + SHUFFLE ----------------
@@ -1309,8 +1320,16 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
             we = vocalStart;
             for (int i = oldLen - 1; i >= vocalStart; --i)
                 if (std::abs (a.ch[0][(size_t) i]) > pk * 0.03f || std::abs (a.ch[1][(size_t) i]) > pk * 0.03f) { we = i + 1; break; }
-            if (chopOn && ! steps.empty() && vocalStart + steps.back().start < we)
-                ws = vocalStart + steps.back().start;   // the last chop slice
+            int lastAudible = -1;
+            if (chopOn)
+                for (int k = (int) steps.size() - 1; k >= 0 && lastAudible < 0; --k)
+                {
+                    const int st0 = vocalStart + steps[(size_t) k].start, en0 = std::min (oldLen, st0 + steps[(size_t) k].len);
+                    for (int i = st0; i < en0; ++i)
+                        if (std::abs (a.ch[0][(size_t) i]) > pk * 0.03f || std::abs (a.ch[1][(size_t) i]) > pk * 0.03f) { lastAudible = k; break; }
+                }
+            if (lastAudible >= 0)
+                ws = vocalStart + steps[(size_t) lastAudible].start;   // the last chop slice you can hear
             else
             {
                 // walk back to the silence before the last word (gap of 40 ms or more)

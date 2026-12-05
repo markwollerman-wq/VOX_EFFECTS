@@ -581,7 +581,7 @@ void VoxEditor::buildSettingsPanel()
     }
     // a short hint for the selected effect
     static const std::map<std::string, juce::String> hints = {
-        { "trim", "Cuts silence from the start and end of the vocal before anything else." },
+        { "trim", "Start Sensitivity sets the start cut. The end only removes true silence." },
         { "chop", "Equal time slices, each repeated to fill the LENGTH." },
         { "shuffle", "Mixes up the slice order. GENERATE gives a new order each time." },
         { "stretch", "Fit to Length fills the LENGTH exactly. Runs before Chop." },

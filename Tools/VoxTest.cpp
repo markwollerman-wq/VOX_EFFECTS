@@ -93,7 +93,8 @@ int main (int argc, char** argv)
     settle (p);
     check (p.hasResult(), "generates on load");
     const double spb = sr * 60.0 / 150.0;
-    check (std::abs (p.getResult()->audio.size() - spb) < 2, "trim only = 1 beat (" + juce::String (p.getResult()->audio.size() / spb, 3) + ")");
+    const int trimOnlyLen = p.getResult()->audio.size();
+    check (trimOnlyLen >= p.getResult()->trimEnd - p.getResult()->trimStart - 1 && std::fmod (trimOnlyLen, spb / 4) < 2, "trim only: never cut, rounded up to a 1/16 (" + juce::String (trimOnlyLen / spb, 3) + " beats)");
 
     p.setSetting ("chop.on", 1);
     p.setSetting ("length", 3);   // 2 bars
@@ -195,7 +196,7 @@ int main (int argc, char** argv)
     check (p.getSetting ("key") == 5.0, "recipe restores key");
     p.setSetting ("tailout.on", 1);
     settle (p);
-    check (std::abs (p.getResult()->audio.size() - spb * 5) < 2, "1 beat + 1 bar tail = 5 beats");
+    check (std::abs (p.getResult()->audio.size() - (trimOnlyLen + spb * 4)) < 3, "vocal + 1 bar tail (" + juce::String (p.getResult()->audio.size() / spb, 3) + " beats)");
     // many quick changes: only the last one wins, nothing stale
     for (int k = -6; k <= 6; ++k) p.setSetting ("key", k);
     settle (p);

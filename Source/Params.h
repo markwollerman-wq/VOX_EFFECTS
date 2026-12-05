@@ -78,7 +78,7 @@ inline const std::vector<EffectDef>& effects()
     static const std::vector<EffectDef> fx = {
         { "trim", "TRIM", { choice ("trim.start", "Start", { "Off", "On" }, 1),
                             choice ("trim.end", "End", { "Off", "On" }, 1),
-                            knob ("trim.sens", "Sensitivity", -70, -3, -45, " dB"),
+                            knob ("trim.sens", "Start Sensitivity", -70, -3, -45, " dB"),
                             knob ("trim.fade", "Fade", 1, 20, 4, " ms") } },
         { "stretch", "STRETCH", { choice ("stretch.mode", "Mode", { "Fit to Length", "Amount" }, 0),
                                   choice ("stretch.amount", "Amount", { "x1.5", "x2", "x3", "x4", "x8" }, 1),

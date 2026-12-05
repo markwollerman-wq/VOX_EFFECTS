@@ -1,4 +1,4 @@
-# VOX Effects (WOLLER): v1.3.0
+# VOX Effects (WOLLER): v1.3.1
 
 Drop in a vocal, set its key, switch on any mix of 19 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
@@ -22,7 +22,7 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 
 | Effect | What it does | Settings |
 |---|---|---|
-| **Trim** | Cuts silence from the start and end of the root sample, before anything else. On by default. | Start, End, Sensitivity, Fade |
+| **Trim** | Cuts silence from the start and end of the root sample, before anything else. On by default. | Start, End, Start Sensitivity, Fade |
 | **Stretch** | Makes the vocal longer (or shorter). **Fit to Length** fills the LENGTH exactly; **Amount** stretches ×1.5 to ×8. It runs before Chop, so you can stretch first and then chop the slow version. | Mode, Amount, Style (Clean / Tape / Ambient), Smoothness |
 | **Chop** | Equal time slices, each repeated to fill the Length (h,h,h,h e,e,e,e …). | 1/4, 1/8, 1/16, 1/32 |
 | **Shuffle** | Mixes up the slice order. Each Generate gives a new order. | Amount |
@@ -55,7 +55,7 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 
 **Lead In, Pre Stutter and bar lines:** the space in front of the vocal is always padded to whole bars, so the vocal hits exactly on a bar line. The white **VOCAL** line on the result shows where, and the file name says it too, for example `hello_VOX_shatter-leadin_vocal-at-bar3.wav`. In Ableton, drop the clip that many bars before where the vocal should land.
 
-**Trim sensitivity** goes from −70 dB to −3 dB, measured against the loudest part of the vocal. A number closer to 0 cuts more: around −45 dB removes only silence, around −20 dB removes quiet room noise, and −12 dB to −3 dB removes loud breaths or noise in front of the vocal. At those high settings, soft starts like "h" or "s" can get cut too, so watch the greyed-out area on the source waveform while you turn it. Sensitivity also applies to the End trim; switch End off if it cuts your tail.
+**Start Sensitivity** goes from −70 dB to −3 dB, measured against the loudest part of the vocal. A number closer to 0 cuts more: around −45 dB removes only silence, around −20 dB removes quiet room noise, and −12 dB to −3 dB removes loud breaths or noise in front of the vocal. At those high settings, soft starts like "h" or "s" can get cut too, so watch the greyed-out area on the source waveform while you turn it. The knob only affects the start. The End trim uses its own gentle setting that removes true silence only, so the fading tail of the last word is always kept.
 
 **Reset All** switches every effect off and returns every setting to its default. Your vocal stays loaded.
 
@@ -99,6 +99,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.3.1:** Fix: raising Trim sensitivity no longer shaves off the end of the vocal. The knob (now called Start Sensitivity) only moves the start, and the end only removes true silence. Original length now rounds up to the next 1/16 note and never cuts the vocal. Tail Out "Last word" now picks the last chop slice you can hear.
 - **v1.3.0:** New effect Pre Stutter, with 11 Variance patterns, Rate, Auto piece detection, Build, Gap Before Word and Pitch Rise. The effects grid is now 7 × 3.
 - **v1.2.0:** New effects Stretch, Telephone and Tail Out. Half/Dbl became Speed, with Triple and Quad added. A KEY control with Natural voice and note display sits next to Generate. Smoother pitch and time processing (WSOLA) for Key, Pitch, Harmony, Stretch and Speed. Rendering moved to a background thread. The effects grid is now 6 × 3.
 - **v1.1.0:** Trim sensitivity now goes up to −3 dB (it was −20 dB), so loud breaths and noise before the vocal can be removed. Added the 8 bars length. The version number now shows next to WOLLER.
