@@ -1,6 +1,6 @@
-# VOX Effects (WOLLER): v1.3.1
+# VOX Effects (WOLLER): v1.4.0
 
-Drop in a vocal, set its key, switch on any mix of 19 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
+Drop in a vocal, set its key, switch on any mix of 22 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
 ![VOX Effects](screenshot.png)
 
@@ -16,9 +16,9 @@ Drop in a vocal, set its key, switch on any mix of 19 effects, press **Generate*
 
 The plugin reads Ableton's tempo, so chops and the Lead In always fit your project. If you change the tempo, the result re-renders.
 
-## The 19 effects (they always run in this order)
+## The 22 effects (they always run in this order)
 
-**Trim → Key → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Telephone → Shatter → Pre Stutter → Lead In → Tape Stop → Tail Out**
+**Trim → Key → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Overdrive → Telephone → Shatter → Delay → Auto Pan → Pre Stutter → Lead In → Tape Stop → Tail Out**
 
 | Effect | What it does | Settings |
 |---|---|---|
@@ -35,8 +35,11 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 | **Stutter** | Quick retriggers. Ramp adds a roll into the end. | Rate, Amount, Ramp |
 | **Gate** | Rhythmic volume chops, locked to the beat. | Pattern, Depth |
 | **Robot** | Metallic, vocoder-like tone. | Tone, Mix |
+| **Overdrive** | Like Ableton's Overdrive: the vocal is band-pass filtered, then driven into warm distortion. Defaults: 1.96 kHz, width 3.16, Drive 41%, Tone 50%, Dynamics 21%, Dry/Wet 100%. | Freq, Width, Drive, Tone, Dynamics, Dry/Wet |
 | **Telephone** | Phone or radio speaker. Landline is the classic thin sound, Cell is crunchy with dropouts, Walkie-talkie is harsh with a squelch at the start and end, and Old radio is warm and muffled with crackle. | Type, Drive, Noise, Mix |
 | **Shatter** | Distortion, bitcrush, a megaphone filter and a huge reverb/delay (the Crystal Castles–style sound). | Amount, Crush, Space, Mix |
+| **Delay** | Like Ableton's Delay, with times in 16th notes. The echoes ring out past the end of the vocal; the file gets longer by however long the repeats take to die away (rounded up to whole beats, max 8 bars). Defaults: L/R 2 (1/8), Link on, Offset 0%, Feedback 50%, Filter on at 1.06 kHz with width 2.51, Ping Pong off, Dry/Wet 25%. | Left, Right, Link, L/R Offset, Feedback, Filter, Freq, Width, Ping Pong, Dry/Wet |
+| **Auto Pan** | Like Auto Pan Legacy, synced to the tempo. At Phase 0° both sides move together, so it acts as a rhythmic volume pulse; set Phase to 180° for real left/right panning. Defaults: Amount 78.6%, Rate 1/4, Phase 0°, Offset 0°, Shape 36.5%, Saw Down, Invert on. | Amount, Rate, Phase, Offset, Shape, Waveform, Invert |
 | **Pre Stutter** | Stutters the first piece of the word before the full word plays ("ro · rororo · rock"). The settings title shows the pattern live as you turn **Variance** (1–11, see below). The full word lands on a bar line, and a Lead In swell can rise underneath the stutters. | Variance, Rate, Piece Size (Auto finds the end of the first sound), Build, Gap Before Word, Pitch Rise |
 | **Lead In** | Swell (reverse reverb), Roll, or Both into the vocal, built from the processed vocal. It always snaps to the vocal's first transient, so there's no gap. | Style, Length, Reverb Size, Rise Curve, Source Size |
 | **Tape Stop** | Slows down and drops in pitch at the end. | Length, Curve |
@@ -63,7 +66,7 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 
 A recipe saves which effects are on, all their settings, the Length and the Key. It doesn't save audio, so a recipe works on any vocal. Use **SAVE RECIPE** to save one and the **RECIPES** menu to load one. Recipes are stored in `~/Music/WOLLER/VOX Effects/Recipes`, so they show up in every project.
 
-Starter recipes: **Crystal Riser**, **Glitch Hello**, **Backwards Ghost** and **Tape Drop**.
+Starter recipes: **Crystal Riser**, **Glitch Hello**, **Backwards Ghost**, **Tape Drop** and **Ableton Chain** (Overdrive + Delay + Auto Pan at the Ableton settings above).
 
 ## Where files go
 
@@ -99,6 +102,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.4.0:** New effects Overdrive, Delay (rings out past the end) and Auto Pan, modelled on Ableton's Overdrive, Delay and Auto Pan Legacy, with the same controls and matching defaults. New starter recipe Ableton Chain. Frequency knobs show Hz/kHz. The effects grid is now 6 × 4.
 - **v1.3.1:** Fix: raising Trim sensitivity no longer shaves off the end of the vocal. The knob (now called Start Sensitivity) only moves the start, and the end only removes true silence. Original length now rounds up to the next 1/16 note and never cuts the vocal. Tail Out "Last word" now picks the last chop slice you can hear.
 - **v1.3.0:** New effect Pre Stutter, with 11 Variance patterns, Rate, Auto piece detection, Build, Gap Before Word and Pitch Rise. The effects grid is now 7 × 3.
 - **v1.2.0:** New effects Stretch, Telephone and Tail Out. Half/Dbl became Speed, with Triple and Quad added. A KEY control with Natural voice and note display sits next to Generate. Smoother pitch and time processing (WSOLA) for Key, Pitch, Harmony, Stretch and Speed. Rendering moved to a background thread. The effects grid is now 6 × 3.

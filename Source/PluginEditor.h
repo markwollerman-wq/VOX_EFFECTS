@@ -102,7 +102,7 @@ private:
     juce::OwnedArray<juce::TextButton> lengthBtns;
     WaveView sourceView, resultView;
     juce::OwnedArray<EffectTile> tiles;
-    int selected = 14;   // Shatter
+    int selected = 15;   // Shatter
 
     struct ParamCtl
     {

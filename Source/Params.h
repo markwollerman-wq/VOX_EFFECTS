@@ -17,6 +17,7 @@ struct ParamDef
     double minV, maxV, def;
     std::vector<std::string> choices;  // for Choice params, value = index
     std::string suffix;                // for knobs, e.g. " %"
+    double step = 0.0;                 // knob step (0 = automatic)
 };
 
 struct EffectDef
@@ -26,13 +27,13 @@ struct EffectDef
     std::vector<ParamDef> params;
 };
 
-inline ParamDef knob (const std::string& k, const std::string& l, double mn, double mx, double d, const std::string& sfx = "")
+inline ParamDef knob (const std::string& k, const std::string& l, double mn, double mx, double d, const std::string& sfx = "", double step = 0.0)
 {
-    return { k, l, ParamType::Knob, mn, mx, d, {}, sfx };
+    return { k, l, ParamType::Knob, mn, mx, d, {}, sfx, step };
 }
 inline ParamDef choice (const std::string& k, const std::string& l, std::vector<std::string> c, int d)
 {
-    return { k, l, ParamType::Choice, 0.0, (double) c.size() - 1, (double) d, std::move (c), "" };
+    return { k, l, ParamType::Choice, 0.0, (double) c.size() - 1, (double) d, std::move (c), "", 0.0 };
 }
 
 // Pre Stutter patterns: groups of hits, -1 = a fast roll (8 hits at double speed, 4 steps long).
@@ -104,6 +105,13 @@ inline const std::vector<EffectDef>& effects()
                             knob ("gate.depth", "Depth", 0, 100, 100, " %") } },
         { "robot", "ROBOT", { knob ("robot.tone", "Tone", 50, 300, 120, " Hz"),
                               knob ("robot.mix", "Mix", 0, 100, 100, " %") } },
+        // Defaults below match Ableton's Overdrive / Delay / Auto Pan Legacy as set in the reference screenshot.
+        { "overdrive", "OVERDRIVE", { knob ("overdrive.freq", "Freq", 50, 18000, 1960, " Hz", 1.0),
+                                      knob ("overdrive.width", "Width", 0.5, 9.0, 3.16, "", 0.01),
+                                      knob ("overdrive.drive", "Drive", 0, 100, 41, " %", 1.0),
+                                      knob ("overdrive.tone", "Tone", 0, 100, 50, " %", 1.0),
+                                      knob ("overdrive.dynamics", "Dynamics", 0, 100, 21, " %", 1.0),
+                                      knob ("overdrive.mix", "Dry/Wet", 0, 100, 100, " %", 1.0) } },
         { "telephone", "TELEPHONE", { choice ("telephone.type", "Type", { "Landline", "Cell", "Walkie-talkie", "Old radio" }, 0),
                                       knob ("telephone.drive", "Drive", 0, 100, 40, " %"),
                                       knob ("telephone.noise", "Noise", 0, 100, 25, " %"),
@@ -112,6 +120,24 @@ inline const std::vector<EffectDef>& effects()
                                   knob ("shatter.crush", "Crush", 0, 100, 40, " %"),
                                   knob ("shatter.space", "Space", 0, 100, 50, " %"),
                                   knob ("shatter.mix", "Mix", 0, 100, 100, " %") } },
+        { "delay", "DELAY", { choice ("delay.left", "Left", { "1", "2", "3", "4", "5", "6", "8", "16" }, 1),
+                              choice ("delay.right", "Right", { "1", "2", "3", "4", "5", "6", "8", "16" }, 1),
+                              choice ("delay.link", "Link", { "Off", "On" }, 1),
+                              knob ("delay.offl", "L Offset", -33.3, 33.3, 0, " %", 0.1),
+                              knob ("delay.offr", "R Offset", -33.3, 33.3, 0, " %", 0.1),
+                              knob ("delay.feedback", "Feedback", 0, 95, 50, " %", 1.0),
+                              choice ("delay.filter", "Filter", { "Off", "On" }, 1),
+                              knob ("delay.freq", "Freq", 50, 18000, 1060, " Hz", 1.0),
+                              knob ("delay.width", "Width", 0.5, 9.0, 2.51, "", 0.01),
+                              choice ("delay.pingpong", "Ping Pong", { "Off", "On" }, 0),
+                              knob ("delay.mix", "Dry/Wet", 0, 100, 25, " %", 1.0) } },
+        { "autopan", "AUTO PAN", { knob ("autopan.amount", "Amount", 0, 100, 78.6, " %", 0.1),
+                                   choice ("autopan.rate", "Rate", { "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars" }, 2),
+                                   knob ("autopan.phase", "Phase", 0, 360, 0, " deg", 1.0),
+                                   knob ("autopan.offset", "Offset", 0, 360, 0, " deg", 1.0),
+                                   knob ("autopan.shape", "Shape", 0, 100, 36.5, " %", 0.1),
+                                   choice ("autopan.wave", "Waveform", { "Sine", "Triangle", "Saw Down", "Random" }, 2),
+                                   choice ("autopan.invert", "Invert", { "Off", "On" }, 1) } },
         { "prestutter", "PRE STUTTER", { knob ("prestutter.variance", "Variance", 1, 11, 3, ""),
                                          choice ("prestutter.rate", "Rate", { "1/8", "1/16", "1/32" }, 1),
                                          choice ("prestutter.piece", "Piece Size", { "Auto", "1/32", "1/16", "1/8" }, 0),

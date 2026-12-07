@@ -3,6 +3,7 @@
 #include "VoxEngine.h"
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <random>
 
 using namespace vox;
@@ -151,6 +152,90 @@ int main()
 
 
 
+
+        // ---------- v1.4: Overdrive / Delay / Auto Pan ----------
+        {
+            const Settings d = Settings::defaults();
+            CHECK (d.get ("overdrive.freq") == 1960 && d.get ("overdrive.width") == 3.16 && d.get ("overdrive.drive") == 41 && d.get ("overdrive.tone") == 50
+                   && d.get ("overdrive.dynamics") == 21 && d.get ("overdrive.mix") == 100, "overdrive defaults = screenshot");
+            CHECK (d.geti ("delay.left") == 1 && d.geti ("delay.right") == 1 && d.geti ("delay.link") == 1 && d.get ("delay.offl") == 0 && d.get ("delay.feedback") == 50
+                   && d.geti ("delay.filter") == 1 && d.get ("delay.freq") == 1060 && d.get ("delay.width") == 2.51 && d.geti ("delay.pingpong") == 0 && d.get ("delay.mix") == 25, "delay defaults = screenshot");
+            CHECK (d.get ("autopan.amount") == 78.6 && d.geti ("autopan.rate") == 2 && d.get ("autopan.phase") == 0 && d.get ("autopan.offset") == 0
+                   && d.get ("autopan.shape") == 36.5 && d.geti ("autopan.wave") == 2 && d.geti ("autopan.invert") == 1, "auto pan defaults = screenshot");
+
+            // click source for echo timing
+            Audio click;
+            click.resize ((int) (spb * 2));
+            for (int i = 0; i < (int) (sr * 0.003); ++i) click.ch[0][(size_t) i] = click.ch[1][(size_t) i] = (float) std::sin (2 * M_PI * 1000.0 * i / sr) * 0.8f;
+            auto echoAt = [&] (const Audio& o, int c, int from, int to) {
+                int best = -1; float bv = 0;
+                for (int i = std::max (0, from); i < std::min (o.size(), to); ++i) if (std::abs (o.ch[c][(size_t) i]) > bv) { bv = std::abs (o.ch[c][(size_t) i]); best = i; }
+                return std::make_pair (best, bv);
+            };
+            auto runDelay = [&] (std::function<void (Settings&)> fn) {
+                Settings t = Settings::defaults();
+                t.set ("trim.on", 0); t.set ("delay.on", 1); t.set ("delay.mix", 100);
+                fn (t);
+                return render (click, sr, bpm, t, 1);
+            };
+            const int eighth = (int) std::round (spb / 2);
+            auto rd = runDelay ([] (Settings&) {});
+            auto e1 = echoAt (rd.audio, 0, eighth - 200, eighth + 400), e2 = echoAt (rd.audio, 0, 2 * eighth - 200, 2 * eighth + 400);
+            CHECK (std::abs (e1.first - eighth) < sr * 0.004 && std::abs (e2.first - 2 * eighth) < sr * 0.006 && e2.second < e1.second && e1.second > 0.05f,
+                   "delay 2/16 echoes at 1/8 and 1/4 (got %d, %d; want %d)", e1.first, e2.first, eighth);
+            // ring-out: (repeats until -60 dB) x 1/8, rounded up to whole beats, ends in silence
+            const double reps = std::log (0.001) / std::log (0.5);
+            const int wantRing = (int) std::round (std::ceil ((reps + 1.0) * eighth / spb - 1e-6) * spb);
+            auto rr = runDelay ([] (Settings& t) { t.set ("delay.mix", 25); });
+            double endE = 0;
+            for (int i = rr.audio.size() - (int) (sr * 0.005); i < rr.audio.size(); ++i) endE = std::max (endE, (double) std::abs (rr.audio.ch[0][(size_t) i]));
+            CHECK (std::abs (rr.audio.size() - (click.size() + wantRing)) <= 2 && endE < 1e-3, "delay rings out %.2f beats then silence (got %.2f, end %.5f)", wantRing / spb, (rr.audio.size() - click.size()) / spb, endE);
+            std::printf ("  delay ring-out at 50%% feedback, 1/8: +%.0f beats\n", (rr.audio.size() - click.size()) / spb);
+            // link off, right = 3/16; offset +10% on left
+            auto ru = runDelay ([] (Settings& t) { t.set ("delay.link", 0); t.set ("delay.right", 2); t.set ("delay.offl", 10); });
+            const int wantL = (int) std::round (eighth * 1.1), wantR = (int) std::round (spb / 4 * 3);
+            auto eL = echoAt (ru.audio, 0, wantL - 300, wantL + 500), eR = echoAt (ru.audio, 1, wantR - 300, wantR + 500);
+            CHECK (std::abs (eL.first - wantL) < sr * 0.004 && std::abs (eR.first - wantR) < sr * 0.004, "unlinked L 1/8+10%%, R 3/16 (got %d/%d, want %d/%d)", eL.first, eR.first, wantL, wantR);
+            // ping pong: first echo left only, second echo right
+            auto rp = runDelay ([] (Settings& t) { t.set ("delay.pingpong", 1); t.set ("delay.filter", 0); });
+            auto p1L = echoAt (rp.audio, 0, eighth - 200, eighth + 400), p1R = echoAt (rp.audio, 1, eighth - 200, eighth + 400);
+            auto p2R = echoAt (rp.audio, 1, 2 * eighth - 200, 2 * eighth + 400), p2L = echoAt (rp.audio, 0, 2 * eighth - 200, 2 * eighth + 400);
+            CHECK (p1L.second > 0.1f && p1R.second < 0.01f && p2R.second > 0.05f && p2L.second < 0.01f, "ping pong bounces L then R");
+
+            // Auto Pan on a steady tone
+            Audio tone;
+            tone.resize ((int) (spb * 4));
+            for (int i = 0; i < tone.size(); ++i) tone.ch[0][(size_t) i] = tone.ch[1][(size_t) i] = (float) (0.5 * std::sin (2 * M_PI * 220.0 * i / sr));
+            auto gainAt = [&] (const Audio& o, int c, double beat) {   // rms over 5 ms
+                const int c0 = (int) (beat * spb), w = (int) (sr * 0.005);
+                double e = 0;
+                for (int i = c0; i < c0 + w; ++i) e += std::pow (o.ch[c][(size_t) i], 2);
+                return std::sqrt (e / w) / (0.5 / std::sqrt (2.0));
+            };
+            Settings ta = Settings::defaults();
+            ta.set ("trim.on", 0); ta.set ("autopan.on", 1);
+            auto ra = render (tone, sr, bpm, ta, 1);
+            double lr = 0;
+            for (int i = 0; i < ra.audio.size(); ++i) lr = std::max (lr, (double) std::abs (ra.audio.ch[0][(size_t) i] - ra.audio.ch[1][(size_t) i]));
+            const double gEarly = gainAt (ra.audio, 0, 1.05), gLate = gainAt (ra.audio, 0, 1.9), gNext = gainAt (ra.audio, 0, 2.05);
+            CHECK (lr < 1e-6, "phase 0: left and right move together (tremolo)");
+            CHECK (gEarly > gLate + 0.3 && std::abs (gNext - gEarly) < 0.05, "saw down + invert, 1/4: loud at each beat, quiet at its end (%.2f %.2f %.2f)", gEarly, gLate, gNext);
+            CHECK (gLate > 1.0 - 0.786 - 0.02, "amount 78.6%% sets the floor (%.3f)", gLate);
+            ta.set ("autopan.phase", 180);
+            ra = render (tone, sr, bpm, ta, 1);
+            CHECK (std::abs (gainAt (ra.audio, 0, 1.1) - gainAt (ra.audio, 1, 1.1)) > 0.3, "phase 180: real left/right panning");
+            for (int wv = 0; wv < 4; ++wv) { ta.set ("autopan.wave", wv); CHECK (sane (render (tone, sr, bpm, ta, 1)), "auto pan wave %d", wv); }
+
+            // Overdrive: level matched, actually distorts
+            Settings to = Settings::defaults();
+            to.set ("overdrive.on", 1);
+            auto ro = render (src, sr, bpm, to, 1), rclean = render (src, sr, bpm, Settings::defaults(), 1);
+            double e1o = 0, e2o = 0;
+            for (int i = 0; i < ro.audio.size(); ++i) { e1o += std::pow (ro.audio.ch[0][(size_t) i], 2); e2o += std::pow (rclean.audio.ch[0][(size_t) i], 2); }
+            const double ratioDb = 10.0 * std::log10 (e1o / e2o);
+            CHECK (sane (ro) && std::abs (ratioDb) < 3.0 && rmsDiff (ro.audio, rclean.audio) > 0.02, "overdrive level-matched (%.1f dB) and distorting", ratioDb);
+            for (int dd : { 0, 100 }) { to.set ("overdrive.drive", dd); to.set ("overdrive.dynamics", 100 - dd); CHECK (sane (render (src, sr, bpm, to, 1)), "overdrive extremes"); }
+        }
         // ---------- v1.3.1: high Sensitivity must not shave the end ----------
         {
             // a word with a long natural fade-out (the tail of "o")

@@ -290,7 +290,7 @@ juce::File VoxProcessor::saveToLibrary (juce::String& whereText)
 }
 
 // ------------------------------------------------------------------ recipes
-static const char* kBuiltIn[] = { "Crystal Riser", "Glitch Hello", "Backwards Ghost", "Tape Drop" };
+static const char* kBuiltIn[] = { "Crystal Riser", "Glitch Hello", "Backwards Ghost", "Tape Drop", "Ableton Chain" };
 
 vox::Settings VoxProcessor::builtInRecipe (int i)
 {
@@ -304,6 +304,7 @@ vox::Settings VoxProcessor::builtInRecipe (int i)
         case 2: s.set ("reverse.on", 1); s.set ("reverse.what", 1); s.set ("harmony.on", 1);
                 s.set ("shatter.on", 1); s.set ("shatter.amount", 25); s.set ("shatter.crush", 0); s.set ("shatter.space", 100); break;
         case 3: s.set ("length", 2); s.set ("chop.on", 1); s.set ("chop.div", 1); s.set ("tapestop.on", 1); break;
+        case 4: s.set ("overdrive.on", 1); s.set ("delay.on", 1); s.set ("autopan.on", 1); break;   // Overdrive + Delay + Auto Pan at the Ableton settings
         default: break;
     }
     return s;

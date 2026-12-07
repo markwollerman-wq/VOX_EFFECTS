@@ -145,7 +145,7 @@ int main (int argc, char** argv)
     settle (p);
     check (p.getSetting ("shatter.on") < 0.5 && p.getSetting ("trim.on") < 0.5 && p.hasSource(), "Reset All turns everything off, vocal stays loaded");
     check (p.loadRecipe ("Crystal Test") && p.getSetting ("shatter.on") > 0.5 && p.getSetting ("length") == 3, "load saved recipe");
-    for (auto n : { "Crystal Riser", "Glitch Hello", "Backwards Ghost", "Tape Drop" })
+    for (auto n : { "Crystal Riser", "Glitch Hello", "Backwards Ghost", "Tape Drop", "Ableton Chain" })
     {
         p.loadRecipe (n);
         p.generate (true);
@@ -212,14 +212,21 @@ int main (int argc, char** argv)
     p.setSetting ("length", 2);
     p.generate (false);
     settle (p);
-    snapshot (p, 14, outDir.getChildFile ("screenshot.png"));
-    snapshot (p, 16, outDir.getChildFile ("screenshot_leadin.png"));
-    snapshot (p, 18, outDir.getChildFile ("screenshot_tailout.png"));
+    snapshot (p, 15, outDir.getChildFile ("screenshot.png"));
+    snapshot (p, 19, outDir.getChildFile ("screenshot_leadin.png"));
+    snapshot (p, 21, outDir.getChildFile ("screenshot_tailout.png"));
     p.setSetting ("prestutter.on", 1);
     p.setSetting ("prestutter.variance", 6);
     settle (p);
     check (p.getResult()->vocalStart > 0 && p.makeFileName().contains ("prestutter6"), "pre stutter in the plugin: " + p.makeFileName());
-    snapshot (p, 15, outDir.getChildFile ("screenshot_prestutter.png"));
+    snapshot (p, 18, outDir.getChildFile ("screenshot_prestutter.png"));
+    p.resetAll();
+    p.loadRecipe ("Ableton Chain");
+    settle (p);
+    check (p.makeFileName().contains ("overdrive-delay-autopan"), "Ableton Chain recipe: " + p.makeFileName());
+    snapshot (p, 13, outDir.getChildFile ("screenshot_overdrive.png"));
+    snapshot (p, 16, outDir.getChildFile ("screenshot_delay.png"));
+    snapshot (p, 17, outDir.getChildFile ("screenshot_autopan.png"));
     p.setSetting ("trim.sens", -10);
     p.generate (false);
     settle (p);

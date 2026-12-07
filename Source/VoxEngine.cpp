@@ -955,6 +955,49 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         tags.push_back ("robot");
     }
 
+    // ---------------- OVERDRIVE (Ableton-style) ----------------
+    // Band-pass into a soft-clipping drive; Tone darkens/brightens; Dynamics brings back the vocal's natural loud/quiet movement.
+    if (s.on ("overdrive"))
+    {
+        const double f = s.get ("overdrive.freq"), w = s.get ("overdrive.width");
+        const double drive = s.get ("overdrive.drive") / 100.0, tone = s.get ("overdrive.tone") / 100.0;
+        const double dyn = s.get ("overdrive.dynamics") / 100.0, mix = s.get ("overdrive.mix") / 100.0;
+        const double lo = std::max (20.0, f / std::pow (2.0, w / 2.0)), hi = std::min (sr * 0.45, f * std::pow (2.0, w / 2.0));
+        const double g = std::pow (10.0, (drive * 36.0) / 20.0);
+        const double toneHz = 800.0 * std::pow (18000.0 / 800.0, tone);
+        const Audio dry = a;
+        const int n = a.size();
+        double eIn = 1e-9, eOut = 1e-9;
+        const float envA = (float) (1.0 - std::exp (-1.0 / (sr * 0.010)));
+        for (int c = 0; c < 2; ++c)
+        {
+            Biquad hp1, hp2, lp1, lp2;
+            hp1.set (true, lo, 0.707, sr); hp2.set (true, lo, 0.707, sr);
+            lp1.set (false, hi, 0.707, sr); lp2.set (false, hi, 0.707, sr);
+            OnePole toneLp;
+            toneLp.set (toneHz, sr);
+            float envIn = 0.0f, envOut = 0.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                float x = lp2.process (lp1.process (hp2.process (hp1.process (dry.ch[c][(size_t) i]))));
+                eIn += (double) dry.ch[c][(size_t) i] * dry.ch[c][(size_t) i];
+                float y = (float) std::tanh (x * g);
+                // Dynamics: re-impose some of the input envelope onto the squashed signal
+                envIn += envA * (std::abs (x) - envIn);
+                envOut += envA * (std::abs (y) - envOut);
+                if (dyn > 0.0 && envOut > 1e-6f)
+                    y *= (float) std::pow (std::clamp ((double) envIn / std::max (1e-6, (double) envOut), 0.0, 4.0), dyn);   // loud stays loud, quiet stays quieter
+                y = toneLp.process (y) * (float) (1.0 - 0.3 * tone) + y * (float) (0.3 * tone);
+                eOut += (double) y * y;
+                a.ch[c][(size_t) i] = y;
+            }
+        }
+        const float comp = (float) std::clamp (std::sqrt (eIn / eOut), 0.05, 20.0);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i) a.ch[c][(size_t) i] = (float) (dry.ch[c][(size_t) i] * (1.0 - mix) + a.ch[c][(size_t) i] * comp * mix);
+        tags.push_back ("overdrive");
+    }
+
     // ---------------- TELEPHONE ----------------
     if (s.on ("telephone"))
     {
@@ -1104,6 +1147,107 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
             for (int i = 0; i < n; ++i)
                 a.ch[c][(size_t) i] = (float) (dry.ch[c][(size_t) i] * (1.0 - mix) + a.ch[c][(size_t) i] * mix);
         tags.push_back ("shatter");
+    }
+
+    // ---------------- DELAY (Ableton-style, rings out past the end) ----------------
+    if (s.on ("delay"))
+    {
+        static const int sixteenths[8] = { 1, 2, 3, 4, 5, 6, 8, 16 };
+        const bool link = s.geti ("delay.link") == 1;
+        const int li = std::clamp (s.geti ("delay.left"), 0, 7), ri = link ? li : std::clamp (s.geti ("delay.right"), 0, 7);
+        const double offL = s.get ("delay.offl") / 100.0, offR = (link ? s.get ("delay.offl") : s.get ("delay.offr")) / 100.0;
+        const int dL = std::max (8, (int) std::round (spb / 4.0 * sixteenths[li] * (1.0 + offL)));
+        const int dR = std::max (8, (int) std::round (spb / 4.0 * sixteenths[ri] * (1.0 + offR)));
+        const double fb = std::clamp (s.get ("delay.feedback") / 100.0, 0.0, 0.95);
+        const bool filt = s.geti ("delay.filter") == 1, ping = s.geti ("delay.pingpong") == 1;
+        const double mix = s.get ("delay.mix") / 100.0;
+        const float dryG = (float) std::cos (mix * kPi / 2.0), wetG = (float) std::sin (mix * kPi / 2.0);
+        // ring-out time: until the repeats have died away (-60 dB), rounded up to whole beats, max 8 bars
+        const int maxD = std::max (dL, dR);
+        const double repeats = fb > 0.001 ? std::log (0.001) / std::log (fb) : 1.0;
+        const double ringBeats = std::min (32.0, std::ceil ((repeats + 1.0) * maxD / spb - 1e-6));
+        const int ring = (int) std::round (ringBeats * spb);
+        const int n = a.size(), total = n + ring;
+        const double f = s.get ("delay.freq"), w = s.get ("delay.width");
+        const double lo = std::max (20.0, f / std::pow (2.0, w / 2.0)), hi = std::min (sr * 0.45, f * std::pow (2.0, w / 2.0));
+        Biquad hpL, lpL, hpR, lpR;
+        hpL.set (true, lo, 0.707, sr); lpL.set (false, hi, 0.707, sr);
+        hpR.set (true, lo, 0.707, sr); lpR.set (false, hi, 0.707, sr);
+        std::vector<float> bufL ((size_t) dL, 0.0f), bufR ((size_t) dR, 0.0f);
+        Audio out;
+        out.resize (total);
+        for (int i = 0; i < total; ++i)
+        {
+            const float inL = i < n ? a.ch[0][(size_t) i] : 0.0f, inR = i < n ? a.ch[1][(size_t) i] : 0.0f;
+            const size_t iL = (size_t) (i % dL), iR = (size_t) (i % dR);
+            float eL = bufL[iL], eR = bufR[iR];
+            if (filt) { eL = lpL.process (hpL.process (eL)); eR = lpR.process (hpR.process (eR)); }
+            if (ping)
+            {
+                bufL[iL] = 0.5f * (inL + inR) + eR * (float) fb;   // input enters left, then bounces
+                bufR[iR] = eL * (float) fb;
+            }
+            else
+            {
+                bufL[iL] = inL + eL * (float) fb;
+                bufR[iR] = inR + eR * (float) fb;
+            }
+            out.ch[0][(size_t) i] = inL * dryG + eL * wetG;
+            out.ch[1][(size_t) i] = inR * dryG + eR * wetG;
+        }
+        // make sure the ring-out ends in silence
+        const int fadeLen = std::min (ring, (int) (spb));
+        for (int i = 0; i < fadeLen; ++i)
+        {
+            const float gn = (float) (0.5 + 0.5 * std::cos (kPi * i / std::max (1, fadeLen)));
+            out.ch[0][(size_t) (total - fadeLen + i)] *= gn;
+            out.ch[1][(size_t) (total - fadeLen + i)] *= gn;
+        }
+        a = std::move (out);
+        tags.push_back ("delay");
+    }
+
+    // ---------------- AUTO PAN (Ableton Auto Pan Legacy-style) ----------------
+    // Phase 0 = both sides move together (a rhythmic volume pulse); 180 = true left/right panning.
+    if (s.on ("autopan"))
+    {
+        static const double rates[7] = { 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0 };   // in beats
+        const double period = spb * rates[std::clamp (s.geti ("autopan.rate"), 0, 6)];
+        const double amount = s.get ("autopan.amount") / 100.0, shape = s.get ("autopan.shape") / 100.0;
+        const double phase = s.get ("autopan.phase") / 360.0, offset = s.get ("autopan.offset") / 360.0;
+        const int wave = std::clamp (s.geti ("autopan.wave"), 0, 3);
+        const bool invert = s.geti ("autopan.invert") == 1;
+        std::vector<double> rnd (4096);
+        for (auto& r : rnd) r = uni (rng);
+        auto lfo = [&] (double ph) {   // 0..1
+            const double fr = ph - std::floor (ph);
+            double y;
+            switch (wave)
+            {
+                case 0:  y = 0.5 + 0.5 * std::sin (2.0 * kPi * fr); break;
+                case 1:  y = fr < 0.5 ? fr * 2.0 : 2.0 - fr * 2.0; break;
+                case 2:  y = 1.0 - fr; break;
+                default: y = rnd[(size_t) ((long long) std::floor (ph) & 4095)]; break;
+            }
+            if (shape > 0.0)   // push towards a square
+            {
+                const double k = 1.0 / std::max (0.02, 1.0 - shape * 0.98);
+                y = std::clamp ((y - 0.5) * k + 0.5, 0.0, 1.0);
+            }
+            return invert ? 1.0 - y : y;
+        };
+        const float sm = (float) (1.0 - std::exp (-1.0 / (sr * 0.001)));   // 1 ms smoothing so jumps don't click
+        float gL = 1.0f, gR = 1.0f;
+        for (int i = 0; i < a.size(); ++i)
+        {
+            const double ph = i / period + offset;
+            const float tL = (float) (1.0 - amount * lfo (ph)), tR = (float) (1.0 - amount * lfo (ph + phase));
+            gL += sm * (tL - gL);
+            gR += sm * (tR - gR);
+            a.ch[0][(size_t) i] *= gL;
+            a.ch[1][(size_t) i] *= gR;
+        }
+        tags.push_back ("autopan");
     }
 
     // ---------------- PRE STUTTER ----------------
@@ -1420,6 +1564,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
             std::snprintf (buf, sizeof (buf), "%.4g beat%s", beats, std::abs (beats - 1.0) < 0.01 ? "" : "s");
         R.summary = buf;
     }
+    if (s.on ("delay")) R.summary += " + delay ring-out";
     if (s.on ("tailout")) R.summary += " + tail";
     if (s.on ("prestutter")) R.summary += " + pre stutter";
     if (leadOn) R.summary += " + lead in";

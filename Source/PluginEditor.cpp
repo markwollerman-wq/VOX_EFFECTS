@@ -406,7 +406,7 @@ VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
 
     proc.addChangeListener (this);
     proc.settings.addListener (this);
-    setSize (1000, 888);   // last, once every control exists
+    setSize (1000, 942);   // last, once every control exists
     refreshRecipes();
     refreshAll();
     selectEffect (selected);
@@ -463,7 +463,7 @@ void VoxEditor::paint (juce::Graphics& g)
         }
     };
     panelAt ({ 14, 266, getWidth() - 28, 52 }, {});
-    panelAt ({ 14, 326, getWidth() - 28, 196 }, "EFFECTS   (click the light to switch on, click the name for settings)");
+    panelAt ({ 14, 326, getWidth() - 28, 250 }, "EFFECTS   (click the light to switch on, click the name for settings)");
     panelAt (settingsArea.expanded (0, 0), {});
     g.setFont (boldFont (11.5f));
     g.setColour (red);
@@ -486,16 +486,16 @@ void VoxEditor::resized()
     const int lw = lr.getWidth() / std::max (1, lengthBtns.size());
     for (auto* b : lengthBtns) b->setBounds (lr.removeFromLeft (lw));
 
-    auto grid = juce::Rectangle<int> (24, 352, W - 48, 162);
-    const int cols = 7, rows = 3, tw = grid.getWidth() / cols, th = grid.getHeight() / rows;
+    auto grid = juce::Rectangle<int> (24, 352, W - 48, 216);
+    const int cols = 6, rows = 4, tw = grid.getWidth() / cols, th = grid.getHeight() / rows;
     for (int i = 0; i < tiles.size(); ++i)
         tiles[i]->setBounds (grid.getX() + (i % cols) * tw, grid.getY() + (i / cols) * th, tw - 6, th - 4);
 
-    settingsArea = { 14, 530, W - 28, 110 };
+    settingsArea = { 14, 584, W - 28, 110 };
     settingsTitle.setBounds (settingsArea.getX() + 14, settingsArea.getY() + 4, settingsArea.getWidth() - 28, 20);
     buildSettingsPanel();
 
-    auto gen = juce::Rectangle<int> (14, 648, W - 28, 44);
+    auto gen = juce::Rectangle<int> (14, 702, W - 28, 44);
     resetBtn.setBounds (gen.removeFromRight (130));
     generateBtn.setBounds (gen.removeFromRight (220));
     keyLabel.setBounds (gen.removeFromLeft (40).withTrimmedLeft (6));
@@ -506,7 +506,7 @@ void VoxEditor::resized()
     summary.setVisible (false);
 
     // result
-    const int ry = 698;
+    const int ry = 752;
     resultView.setBounds (14, ry, W - 28, 130);
     auto row = juce::Rectangle<int> (14, ry + 136, W - 28, 44);
     previewBtn.setBounds (row.removeFromLeft (130));
@@ -551,7 +551,14 @@ void VoxEditor::buildSettingsPanel()
         {
             pc->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
             auto* s = pc->slider.get();
-            s->setRange (pd.minV, pd.maxV, (pd.maxV - pd.minV) > 30 ? 1.0 : 0.5);
+            s->setRange (pd.minV, pd.maxV, pd.step > 0.0 ? pd.step : ((pd.maxV - pd.minV) > 30 ? 1.0 : 0.5));
+            if (pd.suffix == " Hz")   // frequency knobs: musical feel, shown as Hz / kHz like Ableton
+            {
+                s->setSkewFactorFromMidPoint (1000.0);
+                s->setTextValueSuffix ({});
+                s->textFromValueFunction = [] (double v) { return v >= 1000.0 ? juce::String (v / 1000.0, 2) + " kHz" : juce::String ((int) std::lround (v)) + " Hz"; };
+                s->valueFromTextFunction = [] (const juce::String& t) { const double v = t.retainCharacters ("0123456789.").getDoubleValue(); return t.containsIgnoreCase ("k") ? v * 1000.0 : v; };
+            }
             if (pd.key == "pitch.semis" || pd.key == "pitch.step" || pd.key == "formant.amount" || pd.key == "prestutter.variance" || pd.key == "prestutter.rise" || pd.key == "key")
                 s->setRange (pd.minV, pd.maxV, 1.0);
             s->setTextValueSuffix (pd.suffix);
@@ -588,6 +595,9 @@ void VoxEditor::buildSettingsPanel()
         { "halfdbl", "Half doubles the length. Double/Triple/Quad repeat the pattern 2/3/4x." },
         { "telephone", "Phone or radio speaker: thin, small and lo-fi." },
         { "tailout", "Echo or reverb ringing out after the vocal." },
+        { "overdrive", "Like Ableton's Overdrive: band-pass into warm drive." },
+        { "delay", "Like Ableton's Delay. Echoes ring out past the end." },
+        { "autopan", "Like Auto Pan Legacy. Phase 0 = volume pulse, 180 = L/R pan." },
         { "reverse", "Each slice backwards, or the whole result." },
         { "freeze", "Holds one tiny moment of the vocal as a long drone." },
         { "pitch", "Step makes each repeat climb (needs CHOP)." },
