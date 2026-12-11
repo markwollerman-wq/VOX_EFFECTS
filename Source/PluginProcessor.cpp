@@ -59,6 +59,7 @@ void VoxProcessor::resetAll()
 {
     auto d = vox::Settings::defaults();
     for (auto& e : vox::effects()) d.set (e.id + ".on", 0.0);   // Reset All switches everything off
+    d.set ("ott", 0.0);
     applySettings (d);
 }
 
@@ -170,8 +171,18 @@ void VoxProcessor::publish (std::shared_ptr<const vox::RenderResult> r, int id)
     result = r;
     {
         const juce::SpinLock::ScopedLockType sl (playLock);
+        if (previewing.load() && playing != nullptr)
+        {
+            playingOld = playing;                       // crossfade from what's playing now
+            xfadeLen = std::max (1, (int) (renderSr * 0.012));
+            xfadeLeft = xfadeLen;
+        }
         playing = r;
-        if (playPos.load() >= r->audio.size()) playPos = 0;
+        if (playPos.load() >= r->audio.size())
+        {
+            if (looping.load()) playPos = 0;
+            else previewing = false;
+        }
     }
     rendering = false;
     sendChangeMessage();
@@ -180,6 +191,7 @@ void VoxProcessor::publish (std::shared_ptr<const vox::RenderResult> r, int id)
 void VoxProcessor::setPreviewing (bool on)
 {
     if (on && ! hasResult()) return;
+    xfadeLeft = 0;
     playPos = 0;
     previewing = on;
     sendChangeMessage();
@@ -204,22 +216,40 @@ void VoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     // the track's own audio passes through untouched; preview is added on top
     if (! previewing.load()) return;
-    std::shared_ptr<const vox::RenderResult> r;
+    std::shared_ptr<const vox::RenderResult> r, old;
     {
         const juce::SpinLock::ScopedTryLockType sl (playLock);
         if (! sl.isLocked()) return;
         r = playing;
+        old = playingOld;
     }
-    if (r == nullptr) return;
-    int p = playPos.load();
-    const int n = buffer.getNumSamples(), len = r->audio.size();
-    const int todo = std::min (n, len - p);
-    for (int c = 0; c < buffer.getNumChannels(); ++c)
-        if (todo > 0)
-            buffer.addFrom (c, 0, r->audio.ch[std::min (c, 1)].data() + p, todo);
-    p += std::max (0, todo);
+    if (r == nullptr || r->audio.size() == 0) return;
+    const int n = buffer.getNumSamples(), len = r->audio.size(), chans = buffer.getNumChannels();
+    const bool loop = looping.load();
+    int p = playPos.load(), xf = xfadeLeft.load();
+    const int xfLen = std::max (1, xfadeLen);
+    for (int i = 0; i < n; ++i)
+    {
+        if (p >= len)
+        {
+            if (! loop) { previewing = false; break; }
+            p = 0;   // LOOP: start again straight away
+        }
+        // a new render swaps in at the same spot with a short crossfade from the old one
+        const float f = (xf > 0 && old != nullptr) ? (float) xf / (float) xfLen : 0.0f;
+        for (int c = 0; c < chans; ++c)
+        {
+            const int ch = std::min (c, 1);
+            float v = r->audio.ch[ch][(size_t) p];
+            if (f > 0.0f)
+                v = v * (1.0f - f) + (p < old->audio.size() ? old->audio.ch[ch][(size_t) p] : 0.0f) * f;
+            buffer.addSample (c, i, v);
+        }
+        if (xf > 0) --xf;
+        ++p;
+    }
     playPos = p;
-    if (p >= len) previewing = false;
+    xfadeLeft = xf;
 }
 
 // ------------------------------------------------------------------ files

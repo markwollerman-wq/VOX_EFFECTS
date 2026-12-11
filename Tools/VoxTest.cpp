@@ -204,6 +204,47 @@ int main (int argc, char** argv)
     p.resetAll();
     settle (p);
 
+    std::cout << "v1.5: LOOP, OTT, Lead Out" << std::endl;
+    {
+        p.resetAll();
+        p.setSetting ("trim.on", 1);
+        p.setSetting ("chop.on", 1);
+        p.setSetting ("length", 2);   // 1 bar
+        settle (p);
+        const int len1 = p.getResult()->audio.size();
+        p.setLooping (true);
+        p.setPreviewing (true);
+        juce::AudioBuffer<float> b2 (2, 512);
+        int played = 0;
+        while (played < len1 + 4096) { b2.clear(); p.processBlock (b2, midi); played += 512; }
+        check (p.isPreviewing() && p.getPlayPosition() < len1 && p.getPlayPosition() == (played % len1), "LOOP keeps playing and wraps to the start");
+        // change a setting while looping: new render swaps in, playback continues from the same spot
+        for (int k = 0; k < 20; ++k) { b2.clear(); p.processBlock (b2, midi); }
+        p.setSetting ("shatter.on", 1);
+        for (int i = 0; i < 2000 && p.isRendering(); ++i) { juce::MessageManager::getInstance()->runDispatchLoopUntil (5); }
+        settle (p);
+        const int before = p.getPlayPosition();
+        b2.clear(); p.processBlock (b2, midi);
+        float pk2 = 0; for (int i = 0; i < 512; ++i) pk2 = std::max (pk2, std::abs (b2.getSample (0, i)));
+        check (p.isPreviewing() && p.getPlayPosition() == (before + 512) % p.getResult()->audio.size() && before > 0, "live change while looping: no restart, keeps its place");
+        check (pk2 <= 1.0f, "crossfade output in range");
+        p.setLooping (false);
+        while (p.isPreviewing()) { b2.clear(); p.processBlock (b2, midi); }
+        check (! p.isPreviewing(), "LOOP off: stops at the end like Preview");
+
+        p.setSetting ("ott", 1);
+        settle (p);
+        check (p.makeFileName().contains ("ott") && p.getSetting ("ott.depth") == 100.0, "OTT on, depth 100% by default: " + p.makeFileName());
+        check (p.saveRecipe ("OTT Test"), "recipe with OTT");
+        p.resetAll();
+        check (p.getSetting ("ott") == 0.0, "Reset All turns OTT off");
+        p.loadRecipe ("OTT Test");
+        check (p.getSetting ("ott") == 1.0, "recipe restores OTT");
+        p.setSetting ("leadout.on", 1);
+        settle (p);
+        check (p.makeFileName().contains ("leadout"), "lead out in the plugin: " + p.makeFileName());
+    }
+
     std::cout << "Screenshots" << std::endl;
     p.loadRecipe ("Crystal Riser");
     p.setSetting ("key", 3);
@@ -214,7 +255,7 @@ int main (int argc, char** argv)
     settle (p);
     snapshot (p, 15, outDir.getChildFile ("screenshot.png"));
     snapshot (p, 19, outDir.getChildFile ("screenshot_leadin.png"));
-    snapshot (p, 21, outDir.getChildFile ("screenshot_tailout.png"));
+    snapshot (p, 22, outDir.getChildFile ("screenshot_tailout.png"));
     p.setSetting ("prestutter.on", 1);
     p.setSetting ("prestutter.variance", 6);
     settle (p);
@@ -225,6 +266,12 @@ int main (int argc, char** argv)
     settle (p);
     check (p.makeFileName().contains ("overdrive-delay-autopan"), "Ableton Chain recipe: " + p.makeFileName());
     snapshot (p, 13, outDir.getChildFile ("screenshot_overdrive.png"));
+    p.setSetting ("leadout.on", 1);
+    p.setSetting ("ott", 1);
+    p.setLooping (true);
+    settle (p);
+    snapshot (p, 21, outDir.getChildFile ("screenshot_leadout.png"));
+    p.setLooping (false);
     snapshot (p, 16, outDir.getChildFile ("screenshot_delay.png"));
     snapshot (p, 17, outDir.getChildFile ("screenshot_autopan.png"));
     p.setSetting ("trim.sens", -10);

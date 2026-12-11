@@ -59,6 +59,9 @@ public:
     // ---- preview
     void setPreviewing (bool on);
     bool isPreviewing() const { return previewing.load(); }
+    void setLooping (bool on) { looping = on; sendChangeMessage(); }
+    bool isLooping() const { return looping.load(); }
+    int getPlayPosition() const { return playPos.load(); }
     double getPreviewPosition() const;   // 0..1, or -1 when stopped
 
     // ---- files
@@ -92,7 +95,10 @@ private:
     std::shared_ptr<const vox::RenderResult> result;   // message thread
     std::shared_ptr<const vox::RenderResult> playing;  // swapped under lock for the audio thread
     juce::SpinLock playLock;
-    std::atomic<bool> previewing { false };
+    std::atomic<bool> previewing { false }, looping { false };
+    std::shared_ptr<const vox::RenderResult> playingOld;   // the version being crossfaded out
+    std::atomic<int> xfadeLeft { 0 };
+    int xfadeLen = 512;
     std::atomic<int> playPos { 0 };
     std::atomic<double> hostBpm { 120.0 };
     std::atomic<bool> bpmFromHost { false };

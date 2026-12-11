@@ -151,6 +151,11 @@ inline const std::vector<EffectDef>& effects()
                                  choice ("leadin.source", "Source Size", { "1/32", "1/16", "1/8", "1/4" }, 1) } },
         { "tapestop", "TAPE STOP", { choice ("tapestop.length", "Length", { "1/2 beat", "1 beat", "2 beats", "1 bar" }, 1),
                                      knob ("tapestop.curve", "Curve", 0, 100, 50, " %") } },
+        { "leadout", "LEAD OUT", { choice ("leadout.style", "Style", { "Swell", "Roll", "Both" }, 2),
+                                   choice ("leadout.length", "Length", { "1/2 bar", "1 bar", "2 bars" }, 1),
+                                   knob ("leadout.size", "Reverb Size", 0, 100, 80, " %"),
+                                   knob ("leadout.curve", "Fall Curve", 0, 100, 60, " %"),
+                                   choice ("leadout.source", "Source Size", { "1/32", "1/16", "1/8", "1/4" }, 1) } },
         { "tailout", "TAIL OUT", { choice ("tailout.style", "Style", { "Echo", "Reverb", "Both" }, 0),
                                    choice ("tailout.length", "Tail Length", { "1 beat", "1/2 bar", "1 bar", "2 bars", "4 bars" }, 2),
                                    choice ("tailout.time", "Echo Time", { "1/4", "1/8", "Dotted 1/8", "1/4 triplet" }, 2),
@@ -170,6 +175,8 @@ inline const std::vector<ParamDef>& globals()
         choice ("length", "Length", lengthChoices(), 0),
         knob ("key", "Key", -12, 12, 0, " st"),
         choice ("key.natural", "Natural voice", { "Off", "On" }, 1),
+        choice ("ott", "OTT", { "Off", "On" }, 0),
+        knob ("ott.depth", "Depth", 0, 100, 100, " %", 1.0),
     };
     return g;
 }

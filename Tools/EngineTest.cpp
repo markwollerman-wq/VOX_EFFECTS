@@ -116,7 +116,7 @@ int main()
             std::printf ("  + %-9s len %.2f beats, vocal at %.2f beats, diff %.4f, peak %.2f  [%s]\n", e.name.c_str(),
                          rr.audio.size() / spb, rr.vocalStart / spb, diff, rr.audio.peak(), rr.summary.c_str());
             CHECK (sane (rr), "%s not sane", e.id.c_str());
-            CHECK (diff > 1e-3 || e.id == "leadin" || e.id == "tailout", "%s did nothing", e.id.c_str());
+            CHECK (diff > 1e-3 || e.id == "leadin" || e.id == "tailout" || e.id == "leadout", "%s did nothing", e.id.c_str());
         }
         Settings all = s;
         for (auto& e : effects()) all.set (e.id + ".on", 1);
@@ -153,6 +153,81 @@ int main()
 
 
 
+
+        // ---------- v1.5: Lead Out ----------
+        for (int st = 0; st < 3; ++st)
+            for (int ll = 0; ll < 3; ++ll)
+            {
+                Settings t = s;   // chop 1/16, 1 bar
+                t.set ("leadout.on", 1); t.set ("leadout.style", st); t.set ("leadout.length", ll);
+                auto ro = render (src, sr, bpm, t, 1);
+                CHECK (sane (ro), "leadout not sane");
+                CHECK (std::abs (std::fmod ((double) (ro.audio.size() - ro.vocalStart), bar)) < 1.0 || std::abs (std::fmod ((double) (ro.audio.size() - ro.vocalStart), bar) - bar) < 1.0,
+                       "lead out style %d len %d: file must end on a bar line (%.3f bars)", st, ll, (ro.audio.size() - ro.vocalStart) / bar);
+                double endE = 0;
+                for (int i = ro.audio.size() - (int) (sr * 0.005); i < ro.audio.size(); ++i) endE = std::max (endE, (double) std::abs (ro.audio.ch[0][(size_t) i]));
+                CHECK (endE < 1e-3, "lead out must end in silence (%.5f)", endE);
+                // no gap right after the vocal, and the vocal itself is untouched
+                int vEnd = 0;
+                for (int i = base.size() - 1; i >= 0; --i) if (std::abs (base.ch[0][(size_t) i]) > base.peak() * 0.03f) { vEnd = i + 1; break; }
+                double after = 0, d = 0;
+                for (int i = vEnd; i < vEnd + (int) (spb / 4); ++i) after = std::max (after, (double) std::abs (ro.audio.ch[0][(size_t) i]));
+                for (int i = 0; i < vEnd - (int) (sr * 0.002); ++i) d = std::max (d, (double) std::abs (ro.audio.ch[0][(size_t) i] - base.ch[0][(size_t) i]));
+                CHECK (after > 0.02, "lead out style %d: gap after the vocal (%.4f)", st, after);
+                CHECK (d < 1e-5, "lead out changed the vocal (%.5f)", d);
+                if (ll == 1) std::printf ("  lead out %s 1 bar: %.2f bars total\n", st == 0 ? "swell" : (st == 1 ? "roll" : "both"), ro.audio.size() / bar);
+            }
+        {
+            // Lead Out + Tail Out start together at the end of the vocal; with Lead In + Pre Stutter too
+            Settings t = s;
+            t.set ("leadout.on", 1); t.set ("leadout.length", 2); t.set ("tailout.on", 1); t.set ("tailout.length", 2);
+            t.set ("leadin.on", 1); t.set ("prestutter.on", 1);
+            auto rb = render (src, sr, bpm, t, 1);
+            CHECK (sane (rb) && rb.vocalStart > 0 && std::abs (std::fmod ((double) (rb.audio.size() - rb.vocalStart), bar)) < 1.0, "lead in + pre stutter + lead out + tail out: bar aligned");
+            std::printf ("  full front+back: %s\n", rb.summary.c_str());
+        }
+        // ---------- v1.5: OTT ----------
+        {
+            Settings t = Settings::defaults();
+            auto r0 = render (src, sr, bpm, t, 1);
+            t.set ("ott.depth", 100);
+            CHECK (rmsDiff (render (src, sr, bpm, t, 1).audio, r0.audio) == 0.0, "OTT off changes nothing");
+            t.set ("ott", 1); t.set ("ott.depth", 0);
+            CHECK (rmsDiff (render (src, sr, bpm, t, 1).audio, r0.audio) < 1e-7, "OTT depth 0 changes nothing");
+            // OTT lifts quiet details: test on a loud/quiet alternating signal
+            Audio lq;
+            lq.resize ((int) (spb * 8));
+            for (int i = 0; i < lq.size(); ++i)
+            {
+                const bool loud = ((int) (i / (spb * 2))) % 2 == 0;   // 2 beats loud, 2 beats quiet
+                lq.ch[0][(size_t) i] = lq.ch[1][(size_t) i] = (float) ((loud ? 0.7 : 0.02) * std::sin (2 * M_PI * 440.0 * i / sr));
+            }
+            Settings to = Settings::defaults();
+            to.set ("trim.on", 0); to.set ("ott", 1); to.set ("ott.depth", 100);
+            auto ro = render (lq, sr, bpm, to, 1), rd = render (lq, sr, bpm, Settings::defaults(), 1);
+            auto rmsSeg = [&] (const Audio& o, double b0) { double e = 0; const int a0 = (int) (b0 * spb), w = (int) (spb * 0.6); for (int i = a0; i < a0 + w; ++i) e += std::pow (o.ch[0][(size_t) i], 2); return std::sqrt (e / w); };
+            const double ratioDry = rmsSeg (rd.audio, 1.2) / rmsSeg (rd.audio, 3.2), ratioOtt = rmsSeg (ro.audio, 1.2) / rmsSeg (ro.audio, 3.2);
+            std::printf ("  OTT loud/quiet ratio: dry %.1f dB -> OTT %.1f dB\n", 20 * std::log10 (ratioDry), 20 * std::log10 (ratioOtt));
+            CHECK (sane (ro) && ratioOtt < ratioDry / 4.0, "OTT should squash the loud/quiet difference");
+            to.set ("ott.depth", 50);
+            CHECK (sane (render (lq, sr, bpm, to, 1)), "OTT 50%% sane");
+            // a sharp first transient must not make the whole file quiet: overall loudness should go UP with OTT
+            Settings tc = s;   // chop 1 bar
+            tc.set ("overdrive.on", 1); tc.set ("delay.on", 1); tc.set ("autopan.on", 1); tc.set ("leadout.on", 1);
+            auto rNo = render (src, sr, bpm, tc, 1);
+            tc.set ("ott", 1); tc.set ("ott.depth", 100);
+            auto rYes = render (src, sr, bpm, tc, 1);
+            double eN = 0, eY = 0;
+            for (int i = 0; i < rNo.audio.size(); ++i) eN += std::pow (rNo.audio.ch[0][(size_t) i], 2);
+            for (int i = 0; i < rYes.audio.size(); ++i) eY += std::pow (rYes.audio.ch[0][(size_t) i], 2);
+            const double gainDb = 10 * std::log10 (eY / eN);
+            std::printf ("  OTT on a full chain: %+.1f dB louder overall, peak %.2f\n", gainDb, rYes.audio.peak());
+            CHECK (sane (rYes) && gainDb > 1.0, "OTT should make the chain denser/louder, not quieter (%.1f dB)", gainDb);
+            Settings all = s;
+            for (auto& e : effects()) all.set (e.id + ".on", 1);
+            all.set ("ott", 1);
+            CHECK (sane (render (src, sr, bpm, all, 2)), "all 23 effects + OTT sane");
+        }
         // ---------- v1.4: Overdrive / Delay / Auto Pan ----------
         {
             const Settings d = Settings::defaults();

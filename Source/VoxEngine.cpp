@@ -1445,6 +1445,87 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         tags.push_back ("tapestop");
     }
 
+    // ---------------- LEAD OUT (mirror of Lead In) ----------------
+    // Built here from the end of the vocal; placed after Tail Out so both start together where the vocal ends.
+    Audio leadOutAudio;
+    int vocalEnd = a.size();
+    if (s.on ("leadout"))
+    {
+        static const double lens[3] = { 0.5, 1.0, 2.0 };
+        static const double srcSizes[4] = { 0.125, 0.25, 0.5, 1.0 };   // in beats
+        const double barsOut = lens[std::clamp (s.geti ("leadout.length"), 0, 2)];
+        const int style = s.geti ("leadout.style");   // 0 swell, 1 roll, 2 both
+        const int outLen = (int) std::round (barsOut * bar);
+        const float pk = std::max (1e-6f, a.peak());
+        vocalEnd = vocalStart;
+        for (int i = a.size() - 1; i >= vocalStart; --i)
+            if (std::abs (a.ch[0][(size_t) i]) > pk * 0.03f || std::abs (a.ch[1][(size_t) i]) > pk * 0.03f) { vocalEnd = i + 1; break; }
+        const int chunkLen = std::max (16, std::min (vocalEnd - vocalStart, (int) (spb * srcSizes[std::clamp (s.geti ("leadout.source"), 0, 3)])));
+        const int chunkStart = vocalEnd - chunkLen;
+        const double curve = 1.0 + s.get ("leadout.curve") / 100.0 * 4.0;
+        leadOutAudio.resize (outLen);
+
+        if (style == 0 || style == 2)
+        {
+            // Swell: the last sound washes away into a big reverb (Lead In's swell, played forwards)
+            Reverb rv (sr, 0.80 + 0.199 * s.get ("leadout.size") / 100.0, 0.15);
+            Audio sw;
+            sw.resize (outLen);
+            for (int i = 0; i < chunkLen; ++i)   // prime the reverb with the last sound so the wash starts full
+            {
+                const float w = (float) std::sin (kPi * i / chunkLen);
+                const float m = 0.5f * (a.ch[0][(size_t) (chunkStart + i)] + a.ch[1][(size_t) (chunkStart + i)]) * w;
+                rv.tick (0, m);
+                rv.tick (1, m);
+            }
+            for (int i = 0; i < outLen; ++i)
+            {
+                sw.ch[0][(size_t) i] = rv.tick (0, 0.0f);
+                sw.ch[1][(size_t) i] = rv.tick (1, 0.0f);
+            }
+            for (int i = 0; i < outLen; ++i)
+            {
+                const float env = (float) std::pow (1.0 - (double) i / outLen, curve);
+                sw.ch[0][(size_t) i] *= env;
+                sw.ch[1][(size_t) i] *= env;
+            }
+            const float g = 0.9f * pk / std::max (1e-6f, sw.peak()) * (style == 2 ? 0.8f : 1.0f);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < outLen; ++i) leadOutAudio.ch[c][(size_t) i] += sw.ch[c][(size_t) i] * g;
+        }
+        if (style == 1 || style == 2)
+        {
+            // Roll: the last piece repeats slower and slower as it fades (Lead In's roll, backwards)
+            const double secs[4] = { 0.0625, barsOut >= 1.0 ? 0.125 : 0.0625, barsOut >= 1.0 ? 0.25 : 0.125, barsOut >= 1.0 ? 0.5 : 0.25 };
+            float chunkPk = 1e-4f;
+            for (int i = 0; i < chunkLen; ++i) chunkPk = std::max (chunkPk, std::abs (a.ch[0][(size_t) (chunkStart + i)]));
+            const float g = 0.8f * pk / chunkPk * (style == 2 ? 0.85f : 1.0f);
+            for (int sec = 0; sec < 4; ++sec)
+            {
+                const int secStart = (int) std::round (outLen * sec / 4.0), secEnd = (int) std::round (outLen * (sec + 1) / 4.0);
+                const int interval = std::max (16, (int) (spb * secs[sec]));
+                for (int p = secStart; p < secEnd; p += interval)
+                {
+                    const int l = std::min ({ interval, chunkLen, secEnd - p });
+                    const float env = (float) (0.88 * std::pow (1.0 - (double) p / outLen, curve * 0.6));
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        std::vector<float> hit ((size_t) l);
+                        for (int i = 0; i < l; ++i) hit[(size_t) i] = a.ch[c][(size_t) (chunkStart + i)];
+                        fadeEdges (hit, 0, l, std::min (fadeShort, l / 4), std::min (fadeShort * 2, l / 3));
+                        for (int i = 0; i < l; ++i) leadOutAudio.ch[c][(size_t) (p + i)] += hit[(size_t) i] * g * env;
+                    }
+                }
+            }
+        }
+        for (auto& c : leadOutAudio.ch) fadeEdges (c, 0, outLen, (int) (sr * 0.002), (int) (sr * 0.02));   // ends in silence
+        const float lp = leadOutAudio.peak();
+        if (lp > 0.9f * pk)   // never louder than the vocal itself
+            for (auto& c : leadOutAudio.ch)
+                for (auto& x : c) x *= 0.9f * pk / lp;
+        tags.push_back ("leadout");
+    }
+
     // ---------------- TAIL OUT ----------------
     if (s.on ("tailout"))
     {
@@ -1545,6 +1626,99 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         tags.push_back ("tailout");
     }
 
+    // ---------------- place Lead Out (overlaps Tail Out; the end is padded to whole bars) ----------------
+    if (leadOutAudio.size() > 0)
+    {
+        const int needEnd = std::max (a.size(), vocalEnd + leadOutAudio.size());
+        const int newLen = vocalStart + (int) std::round (std::ceil ((needEnd - vocalStart) / bar - 1e-6) * bar);
+        Audio out;
+        out.resize (std::max (newLen, a.size()));
+        for (int c = 0; c < 2; ++c)
+        {
+            std::copy (a.ch[c].begin(), a.ch[c].end(), out.ch[c].begin());
+            for (int i = 0; i < leadOutAudio.size(); ++i) out.ch[c][(size_t) (vocalEnd + i)] += leadOutAudio.ch[c][(size_t) i];
+        }
+        a = std::move (out);
+    }
+
+    // ---------------- OTT (global, runs last) ----------------
+    // Three-band upward + downward compression in the style of the famous "over the top" preset. Depth = dry/wet.
+    if (s.geti ("ott") == 1 && s.get ("ott.depth") > 0.0)
+    {
+        const double depth = s.get ("ott.depth") / 100.0;
+        const int n = a.size();
+        const Audio dry = a;
+        Audio band[3];
+        for (auto& b : band) b.resize (n);
+        for (int c = 0; c < 2; ++c)
+        {
+            // Linkwitz-Riley (2 x Butterworth) crossovers at 88 Hz and 2.5 kHz
+            Biquad l1, l2, h1, h2, m1, m2, k1, k2;
+            l1.set (false, 88.3, 0.7071, sr); l2.set (false, 88.3, 0.7071, sr);
+            h1.set (true, 88.3, 0.7071, sr);  h2.set (true, 88.3, 0.7071, sr);
+            m1.set (false, 2500.0, 0.7071, sr); m2.set (false, 2500.0, 0.7071, sr);
+            k1.set (true, 2500.0, 0.7071, sr);  k2.set (true, 2500.0, 0.7071, sr);
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = a.ch[c][(size_t) i];
+                band[0].ch[c][(size_t) i] = l2.process (l1.process (x));
+                const float rest = h2.process (h1.process (x));
+                band[1].ch[c][(size_t) i] = m2.process (m1.process (rest));
+                band[2].ch[c][(size_t) i] = k2.process (k1.process (rest));
+            }
+        }
+        static const double att[3] = { 0.0135, 0.0224, 0.0135 }, rel[3] = { 0.132, 0.282, 0.132 }, makeupDb[3] = { 6.0, 3.0, 6.0 };
+        Audio out;
+        out.resize (n);
+        for (int b = 0; b < 3; ++b)
+        {
+            // thresholds follow this band's own loudest level, so quiet and loud vocals react the same way
+            // level detector: fast RMS, then attack/release smoothing in decibels (recovers like a real compressor)
+            const double aA = std::exp (-1.0 / (sr * att[b])), aR = std::exp (-1.0 / (sr * rel[b])), aMs = std::exp (-1.0 / (sr * 0.005));
+            std::vector<float> envDb ((size_t) n);
+            double ms = 0.0, lev = -120.0, peakDb = -120.0;
+            for (int i = 0; i < n; ++i)
+            {
+                const double x0 = band[b].ch[0][(size_t) i], x1 = band[b].ch[1][(size_t) i];
+                ms = aMs * ms + (1.0 - aMs) * std::max (x0 * x0, x1 * x1);
+                const double inst = 10.0 * std::log10 (ms * 2.0 + 1e-12);
+                lev = inst > lev ? aA * lev + (1 - aA) * inst : aR * lev + (1 - aR) * inst;
+                envDb[(size_t) i] = (float) lev;
+                peakDb = std::max (peakDb, lev);
+            }
+            const double thrDown = peakDb - 18.0, thrUp = peakDb - 30.0, floorDb = peakDb - 60.0;
+            for (int i = 0; i < n; ++i)
+            {
+                const double L = envDb[(size_t) i];
+                double gDb = 0.0;
+                if (L > thrDown) gDb = -(L - thrDown) * (1.0 - 1.0 / 66.7);                   // squash the loud parts
+                else if (L < thrUp && L > floorDb)                                              // lift the quiet details
+                    gDb = std::min (24.0, (thrUp - L) * (1.0 - 1.0 / 4.17)) * std::min (1.0, (L - floorDb) / 10.0);
+                const float g = (float) std::pow (10.0, (gDb + makeupDb[b]) / 20.0);
+                out.ch[0][(size_t) i] += band[b].ch[0][(size_t) i] * g;
+                out.ch[1][(size_t) i] += band[b].ch[1][(size_t) i] * g;
+            }
+        }
+        // match the dry loudness (+4 dB, OTT is meant to sound denser), then a fast limiter catches the transient spikes
+        double eD = 1e-12, eO = 1e-12;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i) { eD += (double) dry.ch[c][(size_t) i] * dry.ch[c][(size_t) i]; eO += (double) out.ch[c][(size_t) i] * out.ch[c][(size_t) i]; }
+        const float og = (float) std::min (30.0, std::sqrt (eD / eO) * std::pow (10.0, 4.0 / 20.0));
+        const float ceiling = std::max (0.05f, std::min (0.95f, dry.peak()));
+        const double limRel = std::exp (-1.0 / (sr * 0.060));
+        double lg = 1.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const float x0 = out.ch[0][(size_t) i] * og, x1 = out.ch[1][(size_t) i] * og;
+            const double need = std::min (1.0, (double) (ceiling / std::max (1e-9f, std::max (std::abs (x0), std::abs (x1)))));
+            lg = need < lg ? need : limRel * lg + (1.0 - limRel) * need;   // instant attack, 60 ms release
+            const float g = (float) lg;
+            a.ch[0][(size_t) i] = (float) (dry.ch[0][(size_t) i] * (1.0 - depth) + x0 * g * depth);
+            a.ch[1][(size_t) i] = (float) (dry.ch[1][(size_t) i] * (1.0 - depth) + x1 * g * depth);
+        }
+        tags.push_back ("ott");
+    }
+
     // ---------------- safety: no NaNs, no clipping ----------------
     for (auto& c : a.ch)
         for (auto& x : c)
@@ -1566,6 +1740,8 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     }
     if (s.on ("delay")) R.summary += " + delay ring-out";
     if (s.on ("tailout")) R.summary += " + tail";
+    if (s.on ("leadout")) R.summary += " + lead out";
+    if (s.geti ("ott") == 1) R.summary += " + OTT";
     if (s.on ("prestutter")) R.summary += " + pre stutter";
     if (leadOn) R.summary += " + lead in";
     if (vocalStart > 0) R.summary += ", vocal at bar " + std::to_string (leadBars + 1);

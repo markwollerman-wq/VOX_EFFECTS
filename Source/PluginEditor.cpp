@@ -354,6 +354,21 @@ VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
     noteLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (noteLabel);
 
+    ottBtn.setClickingTogglesState (true);
+    ottBtn.onClick = [this] { if (! updatingUi) proc.setSetting ("ott", ottBtn.getToggleState() ? 1.0 : 0.0); };
+    addAndMakeVisible (ottBtn);
+    ottDepth.setRange (0.0, 100.0, 1.0);
+    ottDepth.setTextValueSuffix (" %");
+    ottDepth.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 20);
+    ottDepth.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    ottDepth.setDoubleClickReturnValue (true, 100.0);
+    ottDepth.setTooltip ("OTT depth");
+    ottDepth.onValueChange = [this] { if (! updatingUi) proc.setSetting ("ott.depth", ottDepth.getValue()); };
+    addAndMakeVisible (ottDepth);
+    loopBtn.setClickingTogglesState (true);
+    loopBtn.onClick = [this] { proc.setLooping (loopBtn.getToggleState()); };
+    addAndMakeVisible (loopBtn);
+
     generateBtn.getProperties().set ("big", true);
     generateBtn.onClick = [this] {
         if (! proc.hasSource()) { setStatus ("Drop a vocal in first.", true); return; }
@@ -496,12 +511,15 @@ void VoxEditor::resized()
     buildSettingsPanel();
 
     auto gen = juce::Rectangle<int> (14, 702, W - 28, 44);
-    resetBtn.setBounds (gen.removeFromRight (130));
-    generateBtn.setBounds (gen.removeFromRight (220));
+    resetBtn.setBounds (gen.removeFromRight (110));
+    generateBtn.setBounds (gen.removeFromRight (180));
+    gen.removeFromRight (8);
+    ottDepth.setBounds (gen.removeFromRight (100).reduced (0, 2));
+    ottBtn.setBounds (gen.removeFromRight (70));
     keyLabel.setBounds (gen.removeFromLeft (40).withTrimmedLeft (6));
-    keySlider.setBounds (gen.removeFromLeft (150).reduced (0, 4));
+    keySlider.setBounds (gen.removeFromLeft (140).reduced (0, 4));
     gen.removeFromLeft (6);
-    naturalBtn.setBounds (gen.removeFromLeft (150));
+    naturalBtn.setBounds (gen.removeFromLeft (130));
     noteLabel.setBounds (gen.reduced (10, 0));
     summary.setVisible (false);
 
@@ -510,6 +528,7 @@ void VoxEditor::resized()
     resultView.setBounds (14, ry, W - 28, 130);
     auto row = juce::Rectangle<int> (14, ry + 136, W - 28, 44);
     previewBtn.setBounds (row.removeFromLeft (130));
+    loopBtn.setBounds (row.removeFromLeft (90));
     saveBtn.setBounds (row.removeFromLeft (110));
     dragHandle.setBounds (row.removeFromRight (260));
     status.setBounds (row.reduced (10, 0));
@@ -595,6 +614,7 @@ void VoxEditor::buildSettingsPanel()
         { "halfdbl", "Half doubles the length. Double/Triple/Quad repeat the pattern 2/3/4x." },
         { "telephone", "Phone or radio speaker: thin, small and lo-fi." },
         { "tailout", "Echo or reverb ringing out after the vocal." },
+        { "leadout", "Swell/roll out of the last sound. The file ends on a bar line." },
         { "overdrive", "Like Ableton's Overdrive: band-pass into warm drive." },
         { "delay", "Like Ableton's Delay. Echoes ring out past the end." },
         { "autopan", "Like Auto Pan Legacy. Phase 0 = volume pulse, 180 = L/R pan." },
@@ -691,6 +711,10 @@ void VoxEditor::refreshAll()
     updateSettingsTitle();
     keySlider.setValue (proc.getSetting ("key"), juce::dontSendNotification);
     naturalBtn.setToggleState (proc.getSetting ("key.natural") > 0.5, juce::dontSendNotification);
+    ottBtn.setToggleState (proc.getSetting ("ott") > 0.5, juce::dontSendNotification);
+    ottDepth.setValue (proc.getSetting ("ott.depth"), juce::dontSendNotification);
+    ottDepth.setAlpha (proc.getSetting ("ott") > 0.5 ? 1.0f : 0.45f);
+    loopBtn.setToggleState (proc.isLooping(), juce::dontSendNotification);
     if (res && proc.hasSource())
     {
         if (res->detectedMidi >= 0)

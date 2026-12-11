@@ -1,6 +1,6 @@
-# VOX Effects (WOLLER): v1.4.0
+# VOX Effects (WOLLER): v1.5.0
 
-Drop in a vocal, set its key, switch on any mix of 22 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
+Drop in a vocal, set its key, switch on any mix of 23 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
 ![VOX Effects](screenshot.png)
 
@@ -12,13 +12,13 @@ Drop in a vocal, set its key, switch on any mix of 22 effects, press **Generate*
 4. Optional: set the **KEY** (next to GENERATE) to shift the whole vocal −12 to +12 semitones. **NATURAL VOICE** (on by default) keeps the singer's character so it doesn't go chipmunk or monster. **NOTE** shows the main note the plugin hears and where it lands after the shift, for example `E3 -> G3`. On a single word that's a guide, not a guarantee.
 5. **Click the light** on an effect to switch it on. **Click its name** to show its settings. Effects stack, and any mix works.
 6. Press **GENERATE**. After that, the result updates by itself whenever you change something. It renders in the background, so the window never freezes, and the result box shows RENDERING... while it works. Press GENERATE again for a new variation (a new Shuffle order and new Stutter hits).
-7. **PREVIEW** plays the result through the track. **SAVE** writes a WAV to your User Library. Drag **DRAG TO ABLETON** (or the result waveform) onto a track.
+7. **PREVIEW** plays the result once. Switch on **LOOP** and it plays round and round; every change you make swaps in at the same spot with a tiny crossfade, so you hear edits live without pressing play again. Playback goes through the track. **SAVE** writes a WAV to your User Library. Drag **DRAG TO ABLETON** (or the result waveform) onto a track.
 
 The plugin reads Ableton's tempo, so chops and the Lead In always fit your project. If you change the tempo, the result re-renders.
 
-## The 22 effects (they always run in this order)
+## The 23 effects (they always run in this order)
 
-**Trim → Key → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Overdrive → Telephone → Shatter → Delay → Auto Pan → Pre Stutter → Lead In → Tape Stop → Tail Out**
+**Trim → Key → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Overdrive → Telephone → Shatter → Delay → Auto Pan → Pre Stutter → Lead In → Tape Stop → Lead Out → Tail Out → *OTT***
 
 | Effect | What it does | Settings |
 |---|---|---|
@@ -43,6 +43,7 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 | **Pre Stutter** | Stutters the first piece of the word before the full word plays ("ro · rororo · rock"). The settings title shows the pattern live as you turn **Variance** (1–11, see below). The full word lands on a bar line, and a Lead In swell can rise underneath the stutters. | Variance, Rate, Piece Size (Auto finds the end of the first sound), Build, Gap Before Word, Pitch Rise |
 | **Lead In** | Swell (reverse reverb), Roll, or Both into the vocal, built from the processed vocal. It always snaps to the vocal's first transient, so there's no gap. | Style, Length, Reverb Size, Rise Curve, Source Size |
 | **Tape Stop** | Slows down and drops in pitch at the end. | Length, Curve |
+| **Lead Out** | The mirror of Lead In, after the vocal. **Swell:** the last sound washes away into a big reverb. **Roll:** the last piece repeats slower and slower as it fades. **Both** layers them. The file always ends on a bar line, and the end fades fully to silence. With Tail Out on as well, both start together at the end of the vocal. | Style, Length, Reverb Size, Fall Curve, Source Size |
 | **Tail Out** | Echo or reverb ringing out after the vocal. It adds 1 beat to 4 bars and always fades fully to silence. **Last word** throws only the final word or slice into the echo, like a DJ echo-out; **Whole vocal** puts it on everything. | Style, Tail Length, Echo Time, Feedback, Size, Darken, Feed |
 
 **Pre Stutter Variance** (· = a one-step gap):
@@ -59,6 +60,8 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 **Lead In, Pre Stutter and bar lines:** the space in front of the vocal is always padded to whole bars, so the vocal hits exactly on a bar line. The white **VOCAL** line on the result shows where, and the file name says it too, for example `hello_VOX_shatter-leadin_vocal-at-bar3.wav`. In Ableton, drop the clip that many bars before where the vocal should land.
 
 **Start Sensitivity** goes from −70 dB to −3 dB, measured against the loudest part of the vocal. A number closer to 0 cuts more: around −45 dB removes only silence, around −20 dB removes quiet room noise, and −12 dB to −3 dB removes loud breaths or noise in front of the vocal. At those high settings, soft starts like "h" or "s" can get cut too, so watch the greyed-out area on the source waveform while you turn it. The knob only affects the start. The End trim uses its own gentle setting that removes true silence only, so the fading tail of the last word is always kept.
+
+**OTT** (next to KEY) is "over the top" three-band upward and downward compression: it squashes the loud parts and pulls up quiet details, reverb tails and echoes, for a dense, bright, in-your-face sound. It runs last, after every effect. **Depth** (default 100%) blends it with the uncompressed sound; 20–50% is a common subtler setting.
 
 **Reset All** switches every effect off and returns every setting to its default. Your vocal stays loaded.
 
@@ -102,6 +105,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.5.0:** New effect Lead Out (Swell, Roll or Both after the vocal, the mirror of Lead In). New OTT button with Depth, running last. New LOOP button: playback repeats and live changes swap in seamlessly.
 - **v1.4.0:** New effects Overdrive, Delay (rings out past the end) and Auto Pan, modelled on Ableton's Overdrive, Delay and Auto Pan Legacy, with the same controls and matching defaults. New starter recipe Ableton Chain. Frequency knobs show Hz/kHz. The effects grid is now 6 × 4.
 - **v1.3.1:** Fix: raising Trim sensitivity no longer shaves off the end of the vocal. The knob (now called Start Sensitivity) only moves the start, and the end only removes true silence. Original length now rounds up to the next 1/16 note and never cuts the vocal. Tail Out "Last word" now picks the last chop slice you can hear.
 - **v1.3.0:** New effect Pre Stutter, with 11 Variance patterns, Rate, Auto piece detection, Build, Gap Before Word and Pitch Rise. The effects grid is now 7 × 3.
