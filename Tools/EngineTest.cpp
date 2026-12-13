@@ -162,7 +162,7 @@ int main()
                 for (int en = 0; en < 3; ++en)
                 {
                     Settings t = Settings::defaults();
-                    t.set ("freezeriser.on", 1); t.set ("freezeriser.length", ln); t.set ("freezeriser.ending", en);
+                    t.set ("freezeriser.on", 1); t.set ("freezeriser.length", ln); t.set ("freezeriser.ending", en); t.set ("freezeriser.phrase", 0);
                     auto rr = render (src, sr, bpm, t, 1);
                     const int RL = (int) std::round (rb[ln] * bar), want = RL + (en == 2 ? (int) std::round (spb) : 0);
                     CHECK (sane (rr) && std::abs (rr.audio.size() - want) <= 1, "riser %g bars ending %d: %d vs %d", rb[ln], en, rr.audio.size(), want);
@@ -179,7 +179,7 @@ int main()
                 }
             // pitch really rises: the frozen end sits ~Pitch Rise above the first word
             Settings t = Settings::defaults();
-            t.set ("freezeriser.on", 1); t.set ("freezeriser.length", 2); t.set ("freezeriser.rise", 12); t.set ("freezeriser.curve", 0);
+            t.set ("freezeriser.on", 1); t.set ("freezeriser.length", 2); t.set ("freezeriser.rise", 12); t.set ("freezeriser.curve", 0); t.set ("freezeriser.phrase", 0);
             auto rp = render (src, sr, bpm, t, 1);
             Audio firstWord, lastBeat;
             firstWord.resize ((int) (spb * 0.9)); lastBeat.resize ((int) spb);
@@ -224,6 +224,85 @@ int main()
             tx.set ("shatter.on", 1); tx.set ("ott", 1); tx.set ("leadin.on", 1); tx.set ("reverse.on", 1); tx.set ("stutter.on", 1);
             auto rfx = render (src, sr, bpm, tx, 1);
             CHECK (sane (rfx) && std::abs (std::fmod ((double) rfx.vocalStart, bar)) < 1.0, "riser + effects + lead in on top");
+
+            // ---------- v1.6.1: phrase first, then the full build; Smooth mode ----------
+            {
+                // quieter copy so the safety limiter never rescales (lets us compare samples exactly)
+                Audio q = src;
+                for (auto& c : q.ch) for (auto& x : c) x *= 0.5f;
+                Settings tp = Settings::defaults();
+                tp.set ("freezeriser.on", 1); tp.set ("sel.start", 0.25 + 0.2); tp.set ("sel.end", 0.65);   // highlight "lo"
+                auto rp2 = render (q, sr, bpm, tp, 1);
+                auto trimOnly = render (q, sr, bpm, Settings::defaults(), 1);
+                const int phraseEnd = (int) std::round (0.65 * sr) - rp2.trimStart;
+                const int B0 = (int) std::round (std::ceil (phraseEnd / spb - 0.02) * spb);
+                const int total = (int) std::round (std::ceil ((B0 + 32 * spb) / bar - 1e-6) * bar);
+                CHECK (rp2.riserBuildStart == B0 && rp2.audio.size() == total && rp2.riserBuildLen >= (int) (32 * spb) - 1,
+                       "phrase then a full 8-bar build ending on a bar line (start %d/%d, size %d/%d, build %.2f bars)", rp2.riserBuildStart, B0, rp2.audio.size(), total, rp2.riserBuildLen / bar);
+                double d = 0;
+                for (int i = 0; i < phraseEnd - (int) (sr * 0.008); ++i) d = std::max (d, (double) std::abs (rp2.audio.ch[0][(size_t) i] - trimOnly.audio.ch[0][(size_t) i]));
+                CHECK (d < 1e-5, "the phrase plays exactly as sung (%.6f)", d);
+                std::printf ("  phrase + riser: %s\n", rp2.riserText.c_str());
+                // the LENGTH buttons don't matter
+                tp.set ("length", 5);
+                CHECK (rmsDiff (render (q, sr, bpm, tp, 1).audio, rp2.audio) == 0.0, "top LENGTH has no effect on the riser");
+                // a long 8-bar phrase: build adds its own length after it
+                Audio longP;
+                longP.resize ((int) (bar * 8));
+                for (int rep2 = 0; rep2 < 8; ++rep2)
+                    for (int c = 0; c < 2; ++c)
+                        for (int i = 0; i < q.size() && rep2 * (int) bar + i < longP.size(); ++i) longP.ch[c][(size_t) (rep2 * (int) bar + i)] += q.ch[c][(size_t) i];
+                Settings tl = Settings::defaults();
+                tl.set ("trim.end", 0);
+                tl.set ("freezeriser.on", 1); tl.set ("freezeriser.length", 2);   // 4-bar build
+                tl.set ("sel.start", 7 * bar / sr + 0.25); tl.set ("sel.end", 7 * bar / sr + 0.65);   // last "hello"
+                auto rl = render (longP, sr, bpm, tl, 1);
+                std::printf ("  8-bar phrase + 4-bar build: %s (%.2f bars)\n", rl.summary.c_str(), rl.audio.size() / bar);
+                CHECK (sane (rl) && rl.riserBuildStart > 7 * bar && rl.riserBuildLen >= 4 * bar - 1 && std::abs (std::fmod ((double) rl.audio.size(), bar)) < 1.0,
+                       "long phrase keeps its length, the build is added after it");
+                // Smooth: piece lengths only shrink, spacing changes gradually (no jumps)
+                Settings ts3 = Settings::defaults();
+                ts3.set ("freezeriser.on", 1); ts3.set ("freezeriser.phrase", 0);
+                auto rs3 = render (src, sr, bpm, ts3, 1);
+                bool shrink = true, gradual = true;
+                double worstJump = 1.0;
+                for (size_t k = 1; k < rs3.riserHitLens.size(); ++k) shrink &= rs3.riserHitLens[k] <= rs3.riserHitLens[k - 1];
+                for (size_t k = 2; k < rs3.riserHitTimes.size(); ++k)
+                {
+                    const double a1 = rs3.riserHitTimes[k - 1] - rs3.riserHitTimes[k - 2], a2 = rs3.riserHitTimes[k] - rs3.riserHitTimes[k - 1];
+                    if (k + 1 < rs3.riserHitTimes.size() && a2 > 0) { worstJump = std::max (worstJump, a1 / a2); gradual &= a1 / a2 < 1.6; }
+                }
+                std::printf ("  smooth: %zu repeats, biggest spacing change x%.2f\n", rs3.riserHitTimes.size(), worstJump);
+                CHECK (shrink && gradual, "smooth: pieces only get shorter, spacing changes gradually (worst x%.2f)", worstJump);
+                // steps mode for comparison has the big jumps
+                ts3.set ("freezeriser.grid", 0);
+                auto rst = render (src, sr, bpm, ts3, 1);
+                double stepJump = 1.0;
+                for (size_t k = 2; k + 1 < rst.riserHitTimes.size(); ++k)
+                {
+                    const double a1 = rst.riserHitTimes[k - 1] - rst.riserHitTimes[k - 2], a2 = rst.riserHitTimes[k] - rst.riserHitTimes[k - 1];
+                    if (a2 > 0) stepJump = std::max (stepJump, a1 / a2);
+                }
+                CHECK (stepJump >= 1.9, "steps mode keeps its hard stage changes (x%.2f)", stepJump);
+                // freeze blends in: no drop in level around the freeze point
+                auto rmsAt = [&] (const Audio& o, int c0, int w2) { double e = 0; for (int i = c0; i < c0 + w2; ++i) e += std::pow (o.ch[0][(size_t) i], 2); return std::sqrt (e / w2); };
+                const int Fp = (int) std::round (std::round (rs3.riserBuildLen * 0.75 / (spb / 4)) * (spb / 4));
+                const double before = rmsAt (rs3.audio, Fp - (int) (spb / 2), (int) (spb / 2)), after = rmsAt (rs3.audio, Fp, (int) (spb / 2));
+                CHECK (after / before > 0.4 && after / before < 2.5, "freeze blends in smoothly (level ratio %.2f)", after / before);
+                // pitch glides continuously: notes at 25%, 50%, end keep rising
+                Settings tg = Settings::defaults();
+                tg.set ("freezeriser.on", 1); tg.set ("freezeriser.phrase", 0); tg.set ("freezeriser.curve", 0); tg.set ("freezeriser.length", 2);
+                auto rg = render (src, sr, bpm, tg, 1);
+                auto noteAt = [&] (double frac) {
+                    Audio seg; seg.resize ((int) (spb * 0.9));
+                    const int st = std::min (rg.audio.size() - seg.size() - (int) (spb * 0.1), (int) (frac * rg.audio.size()));
+                    for (int c = 0; c < 2; ++c) std::copy (rg.audio.ch[c].begin() + st, rg.audio.ch[c].begin() + st + seg.size(), seg.ch[c].begin());
+                    return detectNote (seg, sr);
+                };
+                const int nA = noteAt (0.0), nB = noteAt (0.5), nC = noteAt (1.0);
+                std::printf ("  glide: notes %d -> %d -> %d\n", nA, nB, nC);
+                CHECK (nA > 0 && nB > nA && nC > nB && nC - nA >= 10, "pitch keeps gliding up (%d, %d, %d)", nA, nB, nC);
+            }
         }
         // ---------- v1.5: Lead Out ----------
         for (int st = 0; st < 3; ++st)

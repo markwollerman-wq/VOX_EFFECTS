@@ -131,7 +131,7 @@ private:
     juce::TextButton generateBtn { "GENERATE" }, resetBtn { "RESET ALL" }, previewBtn { "PREVIEW" }, saveBtn { "SAVE" };
     juce::Label keyLabel, noteLabel;
     juce::Slider keySlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
-    juce::TextButton naturalBtn { "NATURAL VOICE" }, loopBtn { "LOOP" }, ottBtn { "OTT" };
+    juce::TextButton naturalBtn { "NATURAL VOICE" }, loopBtn { "LOOP" }, ottBtn { "OTT" }, sourcePlayBtn { "PLAY SOURCE" };
     juce::Slider ottDepth { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxRight };
     bool lastRendering = false;
     void updateResultInfo();

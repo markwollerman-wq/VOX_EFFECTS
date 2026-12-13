@@ -35,6 +35,8 @@ struct RenderResult
     std::string riserText;     // Freeze Riser readout, e.g. "word x6 . syllable x8 . sound x16 . freeze 2 bars"
     int riserCounts[3] = { 0, 0, 0 };   // word / syllable / sound repeats
     bool riserUsedSelection = false;
+    int riserBuildStart = 0, riserBuildLen = 0;   // where the build starts (after the phrase) and how long it is
+    std::vector<int> riserHitTimes, riserHitLens; // for testing smoothness
     bool ok = false;
 };
 

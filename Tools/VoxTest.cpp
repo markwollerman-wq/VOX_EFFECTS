@@ -256,6 +256,7 @@ int main (int argc, char** argv)
         p.resetAll();
         p.setSetting ("trim.on", 1);
         p.setSetting ("freezeriser.on", 1);
+        p.setSetting ("freezeriser.phrase", 0);
         settle (p);
         check (p.getResult()->riserText.size() > 0 && ! p.getResult()->riserUsedSelection && std::abs (p.getResult()->audio.size() - spb * 32) < 2, "freeze riser 8 bars from the whole vocal: " + juce::String (p.getResult()->riserText));
         p.setSelection (0.45, 0.65);   // the "lo" of "hello"
@@ -282,10 +283,50 @@ int main (int argc, char** argv)
         p.clearSelection();
         settle (p);
         check (! p.hasSelection() && ! p.getResult()->riserUsedSelection, "clearing the highlight goes back to the whole vocal");
+        // SOURCE play: just the highlight, dry, looping
         p.setSelection (0.45, 0.65);
         p.setSetting ("freezeriser.ending", 0);
+        p.setSetting ("freezeriser.phrase", 1);
+        p.setSetting ("shatter.on", 1);
         settle (p);
+        p.setPreviewing (true);
+        p.setLooping (true);
+        p.setPreviewingSource (true);
+        check (p.isPreviewingSource() && ! p.isPreviewing(), "PLAY SOURCE stops the result preview");
+        const auto& srcA = p.getSourceAudio();
+        const int a0 = (int) std::round (0.45 * sr), b0 = (int) std::round (0.65 * sr);
+        juce::AudioBuffer<float> b3 (2, 512);
+        double maxErr = 0;
+        int pos = a0, blocks = 0;
+        while (blocks < 200)
+        {
+            b3.clear();
+            p.processBlock (b3, midi);
+            for (int i = 0; i < 512; ++i)
+            {
+                if (pos >= b0) pos = a0;
+                const int edge = 96;
+                const float g = (float) std::min ({ 1.0, (double) (pos - a0) / edge, (double) (b0 - 1 - pos) / edge });
+                maxErr = std::max (maxErr, (double) std::abs (b3.getSample (0, i) - srcA.ch[0][(size_t) pos] * std::max (0.0f, g)));
+                ++pos;
+            }
+            ++blocks;
+        }
+        check (p.isPreviewingSource() && maxErr < 1e-6, "PLAY SOURCE loops just the highlight, dry (no Shatter), exact samples");
+        p.setLooping (false);
+        for (int i = 0; i < 100 && p.isPreviewingSource(); ++i) { b3.clear(); p.processBlock (b3, midi); }
+        check (! p.isPreviewingSource(), "with LOOP off it stops at the end of the highlight");
+        p.setPreviewingSource (true);
+        p.setPreviewing (true);
+        check (p.isPreviewing() && ! p.isPreviewingSource(), "PREVIEW stops PLAY SOURCE");
+        p.setPreviewing (false);
+        p.setSetting ("shatter.on", 0);
+        settle (p);
+        check (p.getResult()->riserBuildStart > 0, "phrase on: build starts after the phrase: " + juce::String (p.getResult()->riserText));
+        p.setPreviewingSource (true);
+        for (int i = 0; i < 5; ++i) { b3.clear(); p.processBlock (b3, midi); }
         snapshot (p, fx ("freezeriser"), outDir.getChildFile ("screenshot_freezeriser.png"));
+        p.setPreviewingSource (false);
         p.resetAll();
         p.clearSelection();
         settle (p);

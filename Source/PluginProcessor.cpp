@@ -54,12 +54,49 @@ vox::Settings VoxProcessor::currentSettings() const
     return s;
 }
 
+void VoxProcessor::updateSourceRange()
+{
+    const int n = source ? source->size() : 0;
+    int a = 0, b = n;
+    if (hasSelection())
+    {
+        a = juce::jlimit (0, n, (int) std::round (selStart * renderSr));
+        b = juce::jlimit (a, n, (int) std::round (selEnd * renderSr));
+        if (b - a < 32) { a = 0; b = n; }
+    }
+    srcA = a;
+    srcB = b;
+    const int p = srcPos.load();
+    if (p < a || p >= b) srcPos = a;
+}
+
+void VoxProcessor::setPreviewingSource (bool on)
+{
+    if (on && (! hasSource() || source == nullptr)) return;
+    if (on) previewing = false;   // only one thing plays at a time
+    {
+        const juce::SpinLock::ScopedLockType sl (playLock);
+        playingSource = source;
+    }
+    updateSourceRange();
+    srcPos = srcA.load();
+    previewingSource = on;
+    sendChangeMessage();
+}
+
+double VoxProcessor::getSourcePreviewPosition() const
+{
+    if (! previewingSource || source == nullptr || source->size() == 0) return -1.0;
+    return (double) srcPos.load() / source->size();
+}
+
 void VoxProcessor::setSelection (double startSec, double endSec)
 {
     if (endSec < startSec) std::swap (startSec, endSec);
     selStart = juce::jlimit (0.0, getSourceSeconds(), startSec);
     selEnd = juce::jlimit (0.0, getSourceSeconds(), endSec);
     if (selEnd - selStart < 0.02) { clearSelection(); return; }
+    updateSourceRange();
     if (wantResult) dirtyTicks = 2;
     sendChangeMessage();
 }
@@ -68,6 +105,7 @@ void VoxProcessor::clearSelection()
 {
     const bool had = hasSelection();
     selStart = selEnd = -1.0;
+    updateSourceRange();
     if (had && wantResult) dirtyTicks = 2;
     sendChangeMessage();
 }
@@ -145,6 +183,11 @@ void VoxProcessor::resampleSource()
         }
     }
     source = out;
+    {
+        const juce::SpinLock::ScopedLockType sl (playLock);
+        playingSource = source;
+    }
+    updateSourceRange();
 }
 
 void VoxProcessor::prepareToPlay (double sampleRate, int)
@@ -215,6 +258,7 @@ void VoxProcessor::publish (std::shared_ptr<const vox::RenderResult> r, int id)
 void VoxProcessor::setPreviewing (bool on)
 {
     if (on && ! hasResult()) return;
+    if (on) previewingSource = false;   // only one thing plays at a time
     xfadeLeft = 0;
     playPos = 0;
     previewing = on;
@@ -238,6 +282,36 @@ void VoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
                 bpmFromHost = true;
             }
 
+    // SOURCE play: the original sample, dry; loops over the highlight with LOOP on
+    if (previewingSource.load())
+    {
+        std::shared_ptr<const vox::Audio> src;
+        {
+            const juce::SpinLock::ScopedTryLockType sl (playLock);
+            if (! sl.isLocked()) return;
+            src = playingSource;
+        }
+        if (src == nullptr || src->size() == 0) return;
+        const int a0 = juce::jlimit (0, src->size() - 1, srcA.load()), b0 = juce::jlimit (a0 + 1, src->size(), srcB.load());
+        int p = srcPos.load();
+        if (p < a0 || p >= b0) p = a0;
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            if (p >= b0)
+            {
+                if (! looping.load()) { previewingSource = false; break; }
+                p = a0;
+            }
+            // tiny fades at the highlight edges so looping doesn't click
+            const int edge = 96;
+            const float g = (float) std::min ({ 1.0, (double) (p - a0) / edge, (double) (b0 - 1 - p) / edge });
+            for (int c = 0; c < buffer.getNumChannels(); ++c)
+                buffer.addSample (c, i, src->ch[std::min (c, 1)][(size_t) p] * std::max (0.0f, g));
+            ++p;
+        }
+        srcPos = p;
+        return;
+    }
     // the track's own audio passes through untouched; preview is added on top
     if (! previewing.load()) return;
     std::shared_ptr<const vox::RenderResult> r, old;

@@ -1,4 +1,4 @@
-# VOX Effects (WOLLER): v1.6.0
+# VOX Effects (WOLLER): v1.6.1
 
 Drop in a vocal, set its key, switch on any mix of 24 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
@@ -8,6 +8,7 @@ Drop in a vocal, set its key, switch on any mix of 24 effects, press **Generate*
 
 1. Put **VOX Effects** on an audio track (**Plug-Ins → WOLLER → VOX Effects**). The track's own audio passes through untouched.
 2. Drag a vocal onto the **SOURCE** box (from Ableton or Finder), or click **BROWSE**. It accepts WAV, AIFF, FLAC, MP3 or OGG, up to 60 seconds.
+   **PLAY SOURCE** plays the original sample dry, with no effects (just the highlight, if you've made one). With LOOP on it loops, so you can fine-tune the highlight while listening.
 3. Pick a **LENGTH**: Original, 1/2 bar, 1 bar, 2 bars, 4 bars or 8 bars.
 4. Optional: set the **KEY** (next to GENERATE) to shift the whole vocal −12 to +12 semitones. **NATURAL VOICE** (on by default) keeps the singer's character so it doesn't go chipmunk or monster. **NOTE** shows the main note the plugin hears and where it lands after the shift, for example `E3 -> G3`. On a single word that's a guide, not a guarantee.
 5. **Click the light** on an effect to switch it on. **Click its name** to show its settings. Effects stack, and any mix works.
@@ -23,7 +24,7 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 | Effect | What it does | Settings |
 |---|---|---|
 | **Trim** | Cuts silence from the start and end of the root sample, before anything else. On by default. | Start, End, Start Sensitivity, Fade |
-| **Freeze Riser** | Turns a word into a build-up: **highlight** a section on the SOURCE waveform (drag across it, drag the red handles to adjust, double-click to clear; with no highlight it uses the whole vocal). The word repeats, then its first syllable twice as fast, then a tiny piece of the vowel faster and faster, ending **frozen** on the vowel, with the pitch rising to the very end. The settings title shows the stages live, e.g. *word x11 · syllable x13 · sound x39 · freeze 2 bars*. **Word** gives the whole word more repeats and squeezes the syllable/sound stages; **Freeze Point** sets when the freeze starts. **Ending:** Cut (dead stop on the bar line), Fade, or Cut + Splash (a short reverb/echo burst ringing about a beat into the drop). While it's on, Length, Stretch, Chop, Shuffle and Speed are greyed out (it makes its own timeline); every sound effect and OTT still apply. The highlight is saved with your set but not in recipes. | Riser Length (1–16 bars, default 8), Word, Freeze Point, Pitch Rise (default +12), Rise Curve, Grid (Straight / Accelerating), Build, Filter Sweep, Ending |
+| **Freeze Riser** | Turns a phrase into a build-up. **Highlight** the part to build from on the SOURCE waveform (drag across it, drag the red handles to adjust, double-click to clear; with no highlight it uses the whole vocal). With **Include Phrase** on (default), the vocal plays as sung up to the end of the highlight, then the build runs for its **full Riser Length after the phrase**, so an 8-bar phrase stays 8 bars and the build is added after it. The build is stretched by less than a bar so the whole segment ends on a bar line. The LENGTH buttons at the top don't apply. In **Smooth** mode (default), the highlighted word repeats, then every repeat gets a little shorter and a little sooner (pumpin, pumpi, pump, pum, pu, u), melting into the frozen vowel, which fades in under the last beat. The pitch glides up continuously across the whole build. **Steps** keeps hard stage changes; **Accelerating** speeds up smoothly but switches stages. **Blend** gives the repeats a short room tail so they run into each other. **Word** sets how long the full word repeats before it starts melting; **Freeze Point** sets when the freeze takes over. **Ending:** Cut (dead stop on the bar line), Fade, or Cut + Splash (a short reverb/echo burst ringing about a beat into the drop). Sound effects and OTT apply to the phrase and the build. Length/Stretch/Chop/Shuffle/Speed are greyed out while it's on. The highlight is saved with your set but not in recipes. | Riser Length (1–32 bars, default 8), Include Phrase, Word, Freeze Point, Pitch Rise (default +12), Rise Curve, Grid (Smooth / Steps / Accelerating), Blend, Build, Filter Sweep, Ending |
 | **Stretch** | Makes the vocal longer (or shorter). **Fit to Length** fills the LENGTH exactly; **Amount** stretches ×1.5 to ×8. It runs before Chop, so you can stretch first and then chop the slow version. | Mode, Amount, Style (Clean / Tape / Ambient), Smoothness |
 | **Chop** | Equal time slices, each repeated to fill the Length (h,h,h,h e,e,e,e …). | 1/4, 1/8, 1/16, 1/32 |
 | **Shuffle** | Mixes up the slice order. Each Generate gives a new order. | Amount |
@@ -106,6 +107,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.6.1:** Freeze Riser: Include Phrase (the phrase plays first, then the full-length build; LENGTH no longer applies), 32-bar option, new Smooth mode (repeats shrink and speed up gradually, freeze fades in, continuous pitch glide) and Blend knob. New PLAY SOURCE button (dry, plays the highlight, loops with LOOP). Settings panel shows two rows when an effect has many controls.
 - **v1.6.0:** New effect Freeze Riser (word → syllable → sound → freeze build-up with rising pitch), built from a highlight you drag on the source waveform. Endings: Cut, Fade, Cut + Splash.
 - **v1.5.0:** New effect Lead Out (Swell, Roll or Both after the vocal, the mirror of Lead In). New OTT button with Depth, running last. New LOOP button: playback repeats and live changes swap in seamlessly.
 - **v1.4.0:** New effects Overdrive, Delay (rings out past the end) and Auto Pan, modelled on Ableton's Overdrive, Delay and Auto Pan Legacy, with the same controls and matching defaults. New starter recipe Ableton Chain. Frequency knobs show Hz/kHz. The effects grid is now 6 × 4.

@@ -68,6 +68,10 @@ public:
     void setPreviewing (bool on);
     bool isPreviewing() const { return previewing.load(); }
     void setLooping (bool on) { looping = on; sendChangeMessage(); }
+    // SOURCE play: the original sample, dry (just the highlight if there is one)
+    void setPreviewingSource (bool on);
+    bool isPreviewingSource() const { return previewingSource.load(); }
+    double getSourcePreviewPosition() const;   // 0..1 of the source, or -1
     bool isLooping() const { return looping.load(); }
     int getPlayPosition() const { return playPos.load(); }
     double getPreviewPosition() const;   // 0..1, or -1 when stopped
@@ -107,6 +111,10 @@ private:
     std::atomic<bool> previewing { false }, looping { false };
     std::shared_ptr<const vox::RenderResult> playingOld;   // the version being crossfaded out
     std::atomic<int> xfadeLeft { 0 };
+    std::atomic<bool> previewingSource { false };
+    std::atomic<int> srcPos { 0 }, srcA { 0 }, srcB { 0 };
+    std::shared_ptr<const vox::Audio> playingSource;   // swapped under playLock
+    void updateSourceRange();
     int xfadeLen = 512;
     std::atomic<int> playPos { 0 };
     std::atomic<double> hostBpm { 120.0 };

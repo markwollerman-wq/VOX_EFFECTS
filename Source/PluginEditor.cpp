@@ -375,6 +375,12 @@ VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
         });
     };
     addAndMakeVisible (browseBtn);
+    sourcePlayBtn.onClick = [this] {
+        if (! proc.hasSource()) { setStatus ("Drop a vocal in first.", true); return; }
+        proc.setPreviewingSource (! proc.isPreviewingSource());
+        if (proc.isPreviewingSource()) setStatus (proc.hasSelection() ? "Playing the highlight, dry." : "Playing the original vocal, dry.");
+    };
+    addAndMakeVisible (sourcePlayBtn);
     sourceInfo.setFont (boldFont (13.0f));
     sourceInfo.setColour (juce::Label::textColourId, textDim);
     sourceInfo.setJustificationType (juce::Justification::centredLeft);
@@ -492,7 +498,7 @@ VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
 
     proc.addChangeListener (this);
     proc.settings.addListener (this);
-    setSize (1000, 942);   // last, once every control exists
+    setSize (1000, 972);   // last, once every control exists
     refreshRecipes();
     refreshAll();
     for (int i = 0; i < (int) vox::effects().size(); ++i)
@@ -568,7 +574,8 @@ void VoxEditor::resized()
     sourceArea = { 14, 72, W - 28, 186 };
     sourceView.setBounds (sourceArea.getX(), sourceArea.getY(), sourceArea.getWidth(), 150);
     browseBtn.setBounds (sourceArea.getRight() - 110, sourceArea.getY() + 152, 110, 34);
-    sourceInfo.setBounds (sourceArea.getX() + 6, sourceArea.getY() + 152, sourceArea.getWidth() - 130, 34);
+    sourcePlayBtn.setBounds (sourceArea.getRight() - 110 - 8 - 150, sourceArea.getY() + 152, 150, 34);
+    sourceInfo.setBounds (sourceArea.getX() + 6, sourceArea.getY() + 152, sourceArea.getWidth() - 290, 34);
 
     auto lr = juce::Rectangle<int> (100, 272, W - 128, 40);
     const int lw = lr.getWidth() / std::max (1, lengthBtns.size());
@@ -579,11 +586,11 @@ void VoxEditor::resized()
     for (int i = 0; i < tiles.size(); ++i)
         tiles[i]->setBounds (grid.getX() + (i % cols) * tw, grid.getY() + (i / cols) * th, tw - 6, th - 4);
 
-    settingsArea = { 14, 584, W - 28, 110 };
+    settingsArea = { 14, 584, W - 28, 140 };
     settingsTitle.setBounds (settingsArea.getX() + 14, settingsArea.getY() + 4, settingsArea.getWidth() - 28, 20);
     buildSettingsPanel();
 
-    auto gen = juce::Rectangle<int> (14, 702, W - 28, 44);
+    auto gen = juce::Rectangle<int> (14, 732, W - 28, 44);
     resetBtn.setBounds (gen.removeFromRight (110));
     generateBtn.setBounds (gen.removeFromRight (180));
     gen.removeFromRight (8);
@@ -597,7 +604,7 @@ void VoxEditor::resized()
     summary.setVisible (false);
 
     // result
-    const int ry = 752;
+    const int ry = 782;
     resultView.setBounds (14, ry, W - 28, 130);
     auto row = juce::Rectangle<int> (14, ry + 136, W - 28, 44);
     previewBtn.setBounds (row.removeFromLeft (130));
@@ -628,10 +635,17 @@ void VoxEditor::buildSettingsPanel()
     if (settingsArea.isEmpty()) return;
 
     auto area = settingsArea.reduced (14, 0).withTrimmedTop (22).withTrimmedBottom (6);
-    const int slotW = std::min (170, area.getWidth() / std::max (1, (int) e.params.size()));
-    int x = area.getX();
+    const int nP = (int) e.params.size();
+    const bool twoRows = nP > 10;   // e.g. Freeze Riser, Delay: two rows of controls
+    const int perRow = twoRows ? (nP + 1) / 2 : nP;
+    const int slotW = std::min (170, area.getWidth() / std::max (1, perRow));
+    const int rowH = twoRows ? area.getHeight() / 2 : area.getHeight();
+    int x = area.getX(), idx = 0;
     for (auto& pd : e.params)
     {
+        if (twoRows && idx == perRow) x = area.getX();
+        const int rowY = area.getY() + (twoRows && idx >= perRow ? rowH : 0);
+        ++idx;
         auto pc = std::make_unique<ParamCtl>();
         pc->key = pd.key;
         pc->label = std::make_unique<juce::Label>();
@@ -659,8 +673,17 @@ void VoxEditor::buildSettingsPanel()
             s->setDoubleClickReturnValue (true, pd.def);
             s->setValue (proc.getSetting (pd.key), juce::dontSendNotification);
             s->onValueChange = [this, s, key = pd.key] { if (! updatingUi) proc.setSetting (key, s->getValue()); };
-            s->setBounds (x, area.getY() - 4, slotW - 16, 66);
-            pc->label->setBounds (x, area.getY() + 62, slotW - 16, 18);
+            if (twoRows)
+            {
+                s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 18);
+                s->setBounds (x, rowY + 14, slotW - 8, rowH - 16);
+                pc->label->setBounds (x, rowY, slotW - 8, 14);
+            }
+            else
+            {
+                s->setBounds (x, rowY - 4, slotW - 16, 66);
+                pc->label->setBounds (x, rowY + 62, slotW - 16, 18);
+            }
             addAndMakeVisible (s);
         }
         else
@@ -670,8 +693,16 @@ void VoxEditor::buildSettingsPanel()
             for (size_t i = 0; i < pd.choices.size(); ++i) c->addItem (pd.choices[i], (int) i + 1);
             c->setSelectedId ((int) proc.getSetting (pd.key) + 1, juce::dontSendNotification);
             c->onChange = [this, c, key = pd.key] { if (! updatingUi) proc.setSetting (key, c->getSelectedId() - 1); };
-            c->setBounds (x, area.getY() + 18, slotW - 16, 32);
-            pc->label->setBounds (x, area.getY() + 60, slotW - 16, 18);
+            if (twoRows)
+            {
+                c->setBounds (x, rowY + 16, slotW - 12, std::min (30, rowH - 20));
+                pc->label->setBounds (x, rowY, slotW - 12, 14);
+            }
+            else
+            {
+                c->setBounds (x, rowY + 18, slotW - 16, 32);
+                pc->label->setBounds (x, rowY + 60, slotW - 16, 18);
+            }
             addAndMakeVisible (c);
         }
         addAndMakeVisible (pc->label.get());
@@ -704,7 +735,7 @@ void VoxEditor::buildSettingsPanel()
         { "prestutter", "Stutters the first piece of the word before it plays." },
         { "leadin", "Swell/roll into the vocal. The vocal lands on a bar line." },
         { "tapestop", "Slows down and drops in pitch at the end." } };
-    if (x < settingsArea.getRight() - 200)
+    if (! twoRows && x < settingsArea.getRight() - 200)
     {
         auto pc = std::make_unique<ParamCtl>();
         pc->label = std::make_unique<juce::Label>();
@@ -898,6 +929,16 @@ void VoxEditor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifi
 void VoxEditor::timerCallback()
 {
     updateBpm();
+    {
+        const bool sp = proc.isPreviewingSource();
+        if (sourcePlayBtn.getToggleState() != sp)
+        {
+            sourcePlayBtn.setToggleState (sp, juce::dontSendNotification);
+            sourcePlayBtn.setButtonText (sp ? "STOP" : "PLAY SOURCE");
+        }
+        const double sph = proc.getSourcePreviewPosition();
+        if (sph != sourceView.playhead) { sourceView.playhead = sph; sourceView.repaint(); }
+    }
     if (proc.isRendering() != lastRendering) updateResultInfo();
     const double ph = proc.getPreviewPosition();
     if (ph != resultView.playhead) { resultView.playhead = ph; resultView.repaint(); }
