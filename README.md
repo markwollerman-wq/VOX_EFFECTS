@@ -1,6 +1,6 @@
-# VOX Effects (WOLLER): v1.5.0
+# VOX Effects (WOLLER): v1.6.0
 
-Drop in a vocal, set its key, switch on any mix of 23 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
+Drop in a vocal, set its key, switch on any mix of 24 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
 ![VOX Effects](screenshot.png)
 
@@ -16,13 +16,14 @@ Drop in a vocal, set its key, switch on any mix of 23 effects, press **Generate*
 
 The plugin reads Ableton's tempo, so chops and the Lead In always fit your project. If you change the tempo, the result re-renders.
 
-## The 23 effects (they always run in this order)
+## The 24 effects (they always run in this order)
 
-**Trim → Key → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Overdrive → Telephone → Shatter → Delay → Auto Pan → Pre Stutter → Lead In → Tape Stop → Lead Out → Tail Out → *OTT***
+**Trim → Key → Freeze Riser → Stretch → Chop → Shuffle → Speed → Reverse → Freeze → Pitch → Formant → Harmony → Stutter → Gate → Robot → Overdrive → Telephone → Shatter → Delay → Auto Pan → Pre Stutter → Lead In → Tape Stop → Lead Out → Tail Out → *OTT***
 
 | Effect | What it does | Settings |
 |---|---|---|
 | **Trim** | Cuts silence from the start and end of the root sample, before anything else. On by default. | Start, End, Start Sensitivity, Fade |
+| **Freeze Riser** | Turns a word into a build-up: **highlight** a section on the SOURCE waveform (drag across it, drag the red handles to adjust, double-click to clear; with no highlight it uses the whole vocal). The word repeats, then its first syllable twice as fast, then a tiny piece of the vowel faster and faster, ending **frozen** on the vowel, with the pitch rising to the very end. The settings title shows the stages live, e.g. *word x11 · syllable x13 · sound x39 · freeze 2 bars*. **Word** gives the whole word more repeats and squeezes the syllable/sound stages; **Freeze Point** sets when the freeze starts. **Ending:** Cut (dead stop on the bar line), Fade, or Cut + Splash (a short reverb/echo burst ringing about a beat into the drop). While it's on, Length, Stretch, Chop, Shuffle and Speed are greyed out (it makes its own timeline); every sound effect and OTT still apply. The highlight is saved with your set but not in recipes. | Riser Length (1–16 bars, default 8), Word, Freeze Point, Pitch Rise (default +12), Rise Curve, Grid (Straight / Accelerating), Build, Filter Sweep, Ending |
 | **Stretch** | Makes the vocal longer (or shorter). **Fit to Length** fills the LENGTH exactly; **Amount** stretches ×1.5 to ×8. It runs before Chop, so you can stretch first and then chop the slow version. | Mode, Amount, Style (Clean / Tape / Ambient), Smoothness |
 | **Chop** | Equal time slices, each repeated to fill the Length (h,h,h,h e,e,e,e …). | 1/4, 1/8, 1/16, 1/32 |
 | **Shuffle** | Mixes up the slice order. Each Generate gives a new order. | Amount |
@@ -105,6 +106,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.6.0:** New effect Freeze Riser (word → syllable → sound → freeze build-up with rising pitch), built from a highlight you drag on the source waveform. Endings: Cut, Fade, Cut + Splash.
 - **v1.5.0:** New effect Lead Out (Swell, Roll or Both after the vocal, the mirror of Lead In). New OTT button with Depth, running last. New LOOP button: playback repeats and live changes swap in seamlessly.
 - **v1.4.0:** New effects Overdrive, Delay (rings out past the end) and Auto Pan, modelled on Ableton's Overdrive, Delay and Auto Pan Legacy, with the same controls and matching defaults. New starter recipe Ableton Chain. Frequency knobs show Hz/kHz. The effects grid is now 6 × 4.
 - **v1.3.1:** Fix: raising Trim sensitivity no longer shaves off the end of the vocal. The knob (now called Start Sensitivity) only moves the start, and the end only removes true silence. Original length now rounds up to the next 1/16 note and never cuts the vocal. Tail Out "Last word" now picks the last chop slice you can hear.

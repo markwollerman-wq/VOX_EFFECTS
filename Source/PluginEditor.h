@@ -33,15 +33,29 @@ public:
     bool showBars = false, dropHover = false;
     juce::String emptyText, title, info;   // info: shown top-right
     std::function<void (const juce::MouseEvent&)> onDrag;
+    // highlight (source view, for Freeze Riser): fractions 0..1 of the display, -1 = none
+    double selA = -1.0, selB = -1.0;
+    bool selectable = false;
+    juce::String hint;   // small text bottom-right
+    std::function<void (double, double)> onSelectionChanged;
+    std::function<void()> onSelectionCleared;
     void paint (juce::Graphics&) override;
-    void mouseDrag (const juce::MouseEvent& e) override { if (onDrag) onDrag (e); }
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    juce::Rectangle<float> waveArea() const { return getLocalBounds().toFloat().reduced (10.0f, 18.0f).withTrimmedTop (4.0f); }
+    double fracAt (float x) const { const auto wr = waveArea(); return juce::jlimit (0.0, 1.0, (double) ((x - wr.getX()) / wr.getWidth())); }
+private:
+    int dragMode = 0;   // 1 = start edge, 2 = end edge, 3 = new highlight
+    double anchor = 0.0;
 };
 
 class EffectTile : public juce::Component
 {
 public:
     juce::String name;
-    bool on = false, selected = false;
+    bool on = false, selected = false, dim = false;   // dim: not used while Freeze Riser is on
     std::function<void()> onToggle, onSelect;
     void paint (juce::Graphics&) override;
     void mouseUp (const juce::MouseEvent&) override;

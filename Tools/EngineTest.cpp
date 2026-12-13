@@ -154,6 +154,77 @@ int main()
 
 
 
+
+        // ---------- v1.6: Freeze Riser ----------
+        {
+            static const double rb[5] = { 1, 2, 4, 8, 16 };
+            for (int ln = 0; ln < 5; ++ln)
+                for (int en = 0; en < 3; ++en)
+                {
+                    Settings t = Settings::defaults();
+                    t.set ("freezeriser.on", 1); t.set ("freezeriser.length", ln); t.set ("freezeriser.ending", en);
+                    auto rr = render (src, sr, bpm, t, 1);
+                    const int RL = (int) std::round (rb[ln] * bar), want = RL + (en == 2 ? (int) std::round (spb) : 0);
+                    CHECK (sane (rr) && std::abs (rr.audio.size() - want) <= 1, "riser %g bars ending %d: %d vs %d", rb[ln], en, rr.audio.size(), want);
+                    double before = 0, after = 0, endE = 0;
+                    for (int i = RL - (int) (spb / 4); i < RL - (int) (sr * 0.004); ++i) before = std::max (before, (double) std::abs (rr.audio.ch[0][(size_t) i]));
+                    for (int i = RL; i < std::min (rr.audio.size(), RL + (int) (spb / 2)); ++i) after = std::max (after, (double) std::abs (rr.audio.ch[0][(size_t) i]));
+                    for (int i = rr.audio.size() - (int) (sr * 0.005); i < rr.audio.size(); ++i) endE = std::max (endE, (double) std::abs (rr.audio.ch[0][(size_t) i]));
+                    if (en != 1) CHECK (before > 0.05, "riser ending %d: the freeze should still be loud right before the bar line (%.3f)", en, before);
+                    if (en == 2) CHECK (after > 0.01, "splash rings past the bar (%.4f)", after);
+                    const float lastS = std::abs (rr.audio.ch[0].back());
+                    if (en == 0) CHECK (lastS < 0.01f, "cut: the very last sample is silent (%.4f)", lastS);
+                    else CHECK (endE < 0.01, "fade/splash end tapered to silence (%.5f)", endE);
+                    if (ln == 3 && en == 0) std::printf ("  freeze riser 8 bars: %s\n", rr.riserText.c_str());
+                }
+            // pitch really rises: the frozen end sits ~Pitch Rise above the first word
+            Settings t = Settings::defaults();
+            t.set ("freezeriser.on", 1); t.set ("freezeriser.length", 2); t.set ("freezeriser.rise", 12); t.set ("freezeriser.curve", 0);
+            auto rp = render (src, sr, bpm, t, 1);
+            Audio firstWord, lastBeat;
+            firstWord.resize ((int) (spb * 0.9)); lastBeat.resize ((int) spb);
+            for (int c = 0; c < 2; ++c)
+            {
+                std::copy (rp.audio.ch[c].begin(), rp.audio.ch[c].begin() + firstWord.size(), firstWord.ch[c].begin());
+                std::copy (rp.audio.ch[c].end() - lastBeat.size() - (int) (spb * 0.05), rp.audio.ch[c].end() - (int) (spb * 0.05), lastBeat.ch[c].begin());
+            }
+            const int n0 = detectNote (firstWord, sr), n1 = detectNote (lastBeat, sr);
+            std::printf ("  riser pitch: start note %d -> end note %d (Pitch Rise +12)\n", n0, n1);
+            CHECK (n0 > 0 && n1 > 0 && std::abs ((n1 - n0) - 11.5) <= 2.0, "riser should climb ~12 semitones (%d -> %d)", n0, n1);
+            // Word knob gives the word more repeats and squeezes the other stages
+            int prevW = -1, prevRest = 1 << 30;
+            for (int wv : { 0, 50, 100 })
+            {
+                Settings tw = Settings::defaults();
+                tw.set ("freezeriser.on", 1); tw.set ("freezeriser.word", wv);
+                auto rw = render (src, sr, bpm, tw, 1);
+                std::printf ("  word knob %3d%%: %s\n", wv, rw.riserText.c_str());
+                CHECK (rw.riserCounts[0] > prevW && rw.riserCounts[1] + rw.riserCounts[2] < prevRest, "word knob %d: more words, fewer syllables/sounds", wv);
+                prevW = rw.riserCounts[0];
+                prevRest = rw.riserCounts[1] + rw.riserCounts[2];
+            }
+            // time-based effects and Length are bypassed while it's on
+            Settings tb = Settings::defaults();
+            tb.set ("freezeriser.on", 1);
+            auto ra = render (src, sr, bpm, tb, 1);
+            tb.set ("chop.on", 1); tb.set ("stretch.on", 1); tb.set ("shuffle.on", 1); tb.set ("halfdbl.on", 1); tb.set ("length", 5);
+            CHECK (rmsDiff (render (src, sr, bpm, tb, 1).audio, ra.audio) == 0.0, "Stretch/Chop/Shuffle/Speed/Length are ignored with Freeze Riser on");
+            // highlight: use only part of the vocal ("lo" = the last half)
+            Settings ts2 = Settings::defaults();
+            ts2.set ("freezeriser.on", 1); ts2.set ("sel.start", 0.25 + 0.2); ts2.set ("sel.end", 0.65);
+            auto rsel = render (src, sr, bpm, ts2, 1);
+            CHECK (rsel.riserUsedSelection && rmsDiff (rsel.audio, ra.audio) > 0.01 && sane (rsel), "riser uses the highlighted section");
+            ts2.set ("sel.start", 0.0); ts2.set ("sel.end", 0.01);   // too short / in silence: falls back to the whole vocal
+            CHECK (! render (src, sr, bpm, ts2, 1).riserUsedSelection, "tiny highlight falls back to the whole vocal");
+            // accelerating grid, sweep, build, plus sound effects / OTT / lead in on top
+            Settings tx = Settings::defaults();
+            tx.set ("freezeriser.on", 1); tx.set ("freezeriser.grid", 1); tx.set ("freezeriser.filter", 80); tx.set ("freezeriser.build", 100);
+            auto racc = render (src, sr, bpm, tx, 1);
+            CHECK (sane (racc) && racc.riserCounts[2] > 10, "accelerating riser (%s)", racc.riserText.c_str());
+            tx.set ("shatter.on", 1); tx.set ("ott", 1); tx.set ("leadin.on", 1); tx.set ("reverse.on", 1); tx.set ("stutter.on", 1);
+            auto rfx = render (src, sr, bpm, tx, 1);
+            CHECK (sane (rfx) && std::abs (std::fmod ((double) rfx.vocalStart, bar)) < 1.0, "riser + effects + lead in on top");
+        }
         // ---------- v1.5: Lead Out ----------
         for (int st = 0; st < 3; ++st)
             for (int ll = 0; ll < 3; ++ll)

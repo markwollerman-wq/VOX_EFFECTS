@@ -45,6 +45,12 @@ static juce::File makeHelloWav (const juce::File& dir, double sr)
     return f;
 }
 
+static int fx (const std::string& id)
+{
+    for (int i = 0; i < (int) vox::effects().size(); ++i) if (vox::effects()[(size_t) i].id == id) return i;
+    return 0;
+}
+
 static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 static void settle (VoxProcessor& p) { pump (300); for (int i = 0; i < 2000 && p.isRendering(); ++i) pump (20); pump (50); }
 
@@ -245,6 +251,46 @@ int main (int argc, char** argv)
         check (p.makeFileName().contains ("leadout"), "lead out in the plugin: " + p.makeFileName());
     }
 
+    std::cout << "v1.6: Freeze Riser + highlight" << std::endl;
+    {
+        p.resetAll();
+        p.setSetting ("trim.on", 1);
+        p.setSetting ("freezeriser.on", 1);
+        settle (p);
+        check (p.getResult()->riserText.size() > 0 && ! p.getResult()->riserUsedSelection && std::abs (p.getResult()->audio.size() - spb * 32) < 2, "freeze riser 8 bars from the whole vocal: " + juce::String (p.getResult()->riserText));
+        p.setSelection (0.45, 0.65);   // the "lo" of "hello"
+        settle (p);
+        check (p.hasSelection() && p.getResult()->riserUsedSelection, "highlight is used");
+        check (p.makeFileName().contains ("freezeriser"), "file name: " + p.makeFileName());
+        juce::MemoryBlock st;
+        p.getStateInformation (st);
+        VoxProcessor p3;
+        p3.setPlayConfigDetails (2, 2, sr, 512);
+        p3.prepareToPlay (sr, 512);
+        p3.setPlayHead (&ph);
+        buf.clear();
+        p3.processBlock (buf, midi);
+        p3.setStateInformation (st.getData(), (int) st.getSize());
+        settle (p3);
+        check (p3.hasSelection() && std::abs (p3.getSelectionStart() - 0.45) < 1e-6 && p3.getResult()->riserUsedSelection, "highlight saved with the set");
+        check (p.saveRecipe ("Riser Test"), "save riser recipe");
+        auto xml = juce::XmlDocument::parse (VoxProcessor::woller().getChildFile ("Recipes").getChildFile ("Riser Test.voxrecipe"));
+        check (xml != nullptr && ! xml->hasAttribute ("sel_start") && ! xml->toString().contains ("selStart"), "highlight is NOT stored in recipes");
+        p.setSetting ("freezeriser.ending", 2);
+        settle (p);
+        check (std::abs (p.getResult()->audio.size() - spb * 33) < 2, "Cut + Splash adds one beat");
+        p.clearSelection();
+        settle (p);
+        check (! p.hasSelection() && ! p.getResult()->riserUsedSelection, "clearing the highlight goes back to the whole vocal");
+        p.setSelection (0.45, 0.65);
+        p.setSetting ("freezeriser.ending", 0);
+        settle (p);
+        snapshot (p, fx ("freezeriser"), outDir.getChildFile ("screenshot_freezeriser.png"));
+        p.resetAll();
+        p.clearSelection();
+        settle (p);
+    }
+
     std::cout << "Screenshots" << std::endl;
     p.loadRecipe ("Crystal Riser");
     p.setSetting ("key", 3);
@@ -253,31 +299,31 @@ int main (int argc, char** argv)
     p.setSetting ("length", 2);
     p.generate (false);
     settle (p);
-    snapshot (p, 15, outDir.getChildFile ("screenshot.png"));
-    snapshot (p, 19, outDir.getChildFile ("screenshot_leadin.png"));
-    snapshot (p, 22, outDir.getChildFile ("screenshot_tailout.png"));
+    snapshot (p, fx ("shatter"), outDir.getChildFile ("screenshot.png"));
+    snapshot (p, fx ("leadin"), outDir.getChildFile ("screenshot_leadin.png"));
+    snapshot (p, fx ("tailout"), outDir.getChildFile ("screenshot_tailout.png"));
     p.setSetting ("prestutter.on", 1);
     p.setSetting ("prestutter.variance", 6);
     settle (p);
     check (p.getResult()->vocalStart > 0 && p.makeFileName().contains ("prestutter6"), "pre stutter in the plugin: " + p.makeFileName());
-    snapshot (p, 18, outDir.getChildFile ("screenshot_prestutter.png"));
+    snapshot (p, fx ("prestutter"), outDir.getChildFile ("screenshot_prestutter.png"));
     p.resetAll();
     p.loadRecipe ("Ableton Chain");
     settle (p);
     check (p.makeFileName().contains ("overdrive-delay-autopan"), "Ableton Chain recipe: " + p.makeFileName());
-    snapshot (p, 13, outDir.getChildFile ("screenshot_overdrive.png"));
+    snapshot (p, fx ("overdrive"), outDir.getChildFile ("screenshot_overdrive.png"));
     p.setSetting ("leadout.on", 1);
     p.setSetting ("ott", 1);
     p.setLooping (true);
     settle (p);
-    snapshot (p, 21, outDir.getChildFile ("screenshot_leadout.png"));
+    snapshot (p, fx ("leadout"), outDir.getChildFile ("screenshot_leadout.png"));
     p.setLooping (false);
-    snapshot (p, 16, outDir.getChildFile ("screenshot_delay.png"));
-    snapshot (p, 17, outDir.getChildFile ("screenshot_autopan.png"));
+    snapshot (p, fx ("delay"), outDir.getChildFile ("screenshot_delay.png"));
+    snapshot (p, fx ("autopan"), outDir.getChildFile ("screenshot_autopan.png"));
     p.setSetting ("trim.sens", -10);
     p.generate (false);
     settle (p);
-    snapshot (p, 0, outDir.getChildFile ("screenshot_trim.png"));
+    snapshot (p, fx ("trim"), outDir.getChildFile ("screenshot_trim.png"));
     VoxProcessor empty;
     snapshot (empty, 1, outDir.getChildFile ("screenshot_empty.png"));
 

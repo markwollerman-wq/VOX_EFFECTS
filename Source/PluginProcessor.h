@@ -47,6 +47,14 @@ public:
     const vox::Audio& getSourceAudio() const { static const vox::Audio empty; return source ? *source : empty; }
     juce::String getSourceName() const { return sourceName; }
     double getRenderSampleRate() const { return renderSr; }
+    double getSourceSeconds() const { return sourceOrig.getNumSamples() / sourceOrigSr; }
+
+    // ---- highlight on the source (for Freeze Riser). Seconds into the source; saved with the set, not in recipes.
+    void setSelection (double startSec, double endSec);
+    void clearSelection();
+    bool hasSelection() const { return selEnd > selStart && selStart >= 0.0; }
+    double getSelectionStart() const { return selStart; }
+    double getSelectionEnd() const { return selEnd; }
 
     // ---- result
     void generate (bool newVariation, bool synchronous = false);   // renders on a background thread
@@ -90,6 +98,7 @@ private:
     std::shared_ptr<const vox::Audio> source;   // resampled to the host rate, stereo (shared with the render thread)
     double renderSr = 44100.0;
     uint32_t seed = 1;
+    double selStart = -1.0, selEnd = -1.0;
     bool wantResult = false;
 
     std::shared_ptr<const vox::RenderResult> result;   // message thread

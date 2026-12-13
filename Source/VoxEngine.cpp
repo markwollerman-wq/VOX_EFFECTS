@@ -395,6 +395,62 @@ std::vector<float> ambientStretch (const std::vector<float>& in, int outLen, dou
     return out;
 }
 
+// End of the first sound (the "pum" in "pumpin"): the first clear dip in loudness 40-250 ms after onset.
+int firstSoundLen (const Audio& a, int onset, double sr, int fallback)
+{
+    const int avail = a.size() - onset;
+    const int win = std::max (16, (int) (sr * 0.005));
+    const int from = (int) (sr * 0.04), to = std::min (avail - win, (int) (sr * 0.25));
+    std::vector<float> env;
+    for (int p = 0; p + win <= std::min (avail, to + win); p += win)
+    {
+        double e = 0;
+        for (int i = 0; i < win; ++i) e += 0.5 * (std::pow (a.ch[0][(size_t) (onset + p + i)], 2) + std::pow (a.ch[1][(size_t) (onset + p + i)], 2));
+        env.push_back ((float) std::sqrt (e / win));
+    }
+    float maxSoFar = 0.0f;
+    for (int k = 1; k + 1 < (int) env.size(); ++k)
+    {
+        maxSoFar = std::max (maxSoFar, env[(size_t) k - 1]);
+        if (k * win < from) continue;
+        if (env[(size_t) k] < 0.6f * maxSoFar && env[(size_t) k] <= env[(size_t) k - 1] && env[(size_t) k] <= env[(size_t) k + 1])
+            return k * win;
+    }
+    return std::min (fallback, avail);
+}
+
+// The vowel to freeze: the loudest *pitched* spot (sung, not breathy), preferring the first syllable.
+int voicedVowelPoint (const Audio& a, int firstSyl, double sr)
+{
+    const int win = std::max (64, (int) (sr * 0.030)), hop = std::max (16, (int) (sr * 0.008));
+    const int minLag = (int) (sr / 1000.0), maxLag = (int) (sr / 70.0);
+    int best = std::min (a.size() / 2, firstSyl / 2);
+    double bestScore = -1.0;
+    for (int p = 0; p + win + maxLag <= a.size(); p += hop)
+    {
+        double e = 0;
+        for (int i = 0; i < win; i += 2) e += std::pow (0.5 * (a.ch[0][(size_t) (p + i)] + a.ch[1][(size_t) (p + i)]), 2);
+        if (e <= 1e-9) continue;
+        double bestR = 0.0;   // periodicity: best normalised autocorrelation over voice pitches
+        for (int lag = minLag; lag <= maxLag; lag += 2)
+        {
+            double num = 0, d2 = 0;
+            for (int i = 0; i < win; i += 3)
+            {
+                const double x = 0.5 * (a.ch[0][(size_t) (p + i)] + a.ch[1][(size_t) (p + i)]);
+                const double y = 0.5 * (a.ch[0][(size_t) (p + i + lag)] + a.ch[1][(size_t) (p + i + lag)]);
+                num += x * y;
+                d2 += y * y;
+            }
+            bestR = std::max (bestR, num / std::sqrt ((e / 2.0 * 3.0 / 2.0 + 1e-12) * (d2 + 1e-12)) * 1.0);
+        }
+        const double periodic = std::clamp ((bestR - 0.5) / 0.5, 0.0, 1.0);
+        const double score = e * periodic * periodic * (p + win / 2 < firstSyl ? 1.5 : 1.0);
+        if (score > bestScore) { bestScore = score; best = p + win / 2; }
+    }
+    return best;
+}
+
 struct OnePole   // simple low-pass, used to darken echoes
 {
     float a = 1.0f, y = 0.0f;
@@ -571,8 +627,208 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         tags.push_back (b);
     }
 
+    // ---------------- FREEZE RISER ----------------
+    // Highlighted word repeats, then its first syllable, then a tiny piece of the vowel, faster and faster,
+    // ending frozen on the vowel, with the pitch rising to the very end. Replaces the time-based effects.
+    const bool riserOn = s.on ("freezeriser");
+    std::vector<Step> riserSteps;
+    if (riserOn)
+    {
+        static const double riserBars[5] = { 1.0, 2.0, 4.0, 8.0, 16.0 };
+        const int RL = (int) std::round (riserBars[std::clamp (s.geti ("freezeriser.length"), 0, 4)] * bar);
+
+        // the material: the highlighted section (seconds in the source), else the whole vocal
+        Audio m;
+        {
+            int ms = 0, me = a.size();
+            const auto selS = s.v.find ("sel.start"), selE = s.v.find ("sel.end");
+            if (selS != s.v.end() && selE != s.v.end() && selS->second >= 0.0 && selE->second > selS->second)
+            {
+                const int s0 = std::clamp ((int) std::round (selS->second * sr) - ts, 0, a.size());
+                const int s1 = std::clamp ((int) std::round (selE->second * sr) - ts, 0, a.size());
+                if (s1 - s0 > (int) (sr * 0.03)) { ms = s0; me = s1; R.riserUsedSelection = true; }
+            }
+            m.resize (me - ms);
+            for (int c = 0; c < 2; ++c) std::copy (a.ch[c].begin() + ms, a.ch[c].begin() + me, m.ch[c].begin());
+            int t0 = 0, t1 = m.size();
+            findTrim (m, sr, -40.0, true, true, t0, t1);   // start right on its first sound
+            if (t1 - t0 > (int) (sr * 0.03))
+            {
+                Audio cropped;
+                cropped.resize (t1 - t0);
+                for (int c = 0; c < 2; ++c) std::copy (m.ch[c].begin() + t0, m.ch[c].begin() + t1, cropped.ch[c].begin());
+                m = std::move (cropped);
+            }
+        }
+        const int Lm = std::max (64, m.size());
+        if (m.size() < 64) m.resize (64);
+        const int syl = std::clamp (firstSoundLen (m, 0, sr, (int) (spb * 0.25)), 32, Lm);
+        const int vowelC = voicedVowelPoint (m, syl, sr);
+        const int soundLen = std::max (32, std::min ((int) (spb * 0.125), Lm));
+        const int soundStart = std::clamp (vowelC - soundLen / 2, 0, Lm - soundLen);
+
+        // stage timing
+        const double Iw = std::max (1.0, std::ceil (Lm / spb - 0.15)) * spb;      // the word repeats on beats
+        const double Is = Iw / 2.0;                                              // syllable twice as fast
+        const double Iu0 = Is / 2.0, Iu1 = std::min (Iu0, spb / 8.0);            // sound: 1/16 then 1/32
+        const double sixteenth = spb / 4.0;
+        const int F = (int) std::round (std::round (RL * std::clamp (s.get ("freezeriser.freeze") / 100.0, 0.1, 0.95) / sixteenth) * sixteenth);
+        const double w = s.get ("freezeriser.word") / 100.0, fw = 0.1 + 0.75 * w;   // Word knob: share of time for the whole word
+        int nW = std::max (1, (int) std::round (fw * F / Iw));
+        if (nW * Iw > F) nW = std::max (1, (int) std::floor (F / Iw));
+        const double Ew = std::min ((double) F, nW * Iw);
+        const double restT = F - Ew;
+        int nS = std::max (restT >= Is ? 1 : 0, (int) std::round (restT * 0.5 / Is));
+        if (Ew + nS * Is > F) nS = (int) std::floor (restT / Is);
+        const double Es = Ew + nS * Is;
+
+        struct Hit { double t, len; int stage, rep; };
+        std::vector<Hit> hits;
+        if (s.geti ("freezeriser.grid") == 0)   // Straight: each stage locks to its note value
+        {
+            for (int k = 0; k < nW; ++k) hits.push_back ({ k * Iw, Iw, 0, k });
+            for (int k = 0; k < nS; ++k) hits.push_back ({ Ew + k * Is, Is, 1, k });
+            const double mid = Es + (F - Es) * 0.5;
+            int k = 0;
+            for (double t = Es; t < F - 1.0; ++k)
+            {
+                const double iv = t < mid ? Iu0 : Iu1;
+                hits.push_back ({ t, std::min (iv, F - t), 2, k });
+                t += iv;
+            }
+        }
+        else   // Accelerating: repeats speed up smoothly from the word length down to 1/64 notes
+        {
+            const double Imin = spb / 16.0;
+            int k = 0;
+            for (double t = 0.0; t < F - 1.0; ++k)
+            {
+                const double iv = std::max (Imin, Iw * std::pow (Imin / Iw, t / std::max (1, F)));
+                const int stage = t < Ew ? 0 : (t < Es ? 1 : 2);
+                hits.push_back ({ t, std::min (iv, F - t), stage, k });
+                t += iv;
+            }
+        }
+
+        const double rise = s.get ("freezeriser.rise"), curveP = 1.0 + 3.0 * s.get ("freezeriser.curve") / 100.0;
+        auto semisAt = [&] (double t) { return rise * std::pow (std::clamp (t / RL, 0.0, 1.0), curveP); };
+        const bool splash = s.geti ("freezeriser.ending") == 2;
+        const int splashLen = splash ? (int) std::round (spb) : 0;
+        Audio out;
+        out.resize (RL + splashLen);
+        int counts[3] = { 0, 0, 0 };
+        for (auto& h : hits)
+        {
+            const int cs = h.stage == 0 ? 0 : (h.stage == 1 ? 0 : soundStart);
+            const int cl = h.stage == 0 ? Lm : (h.stage == 1 ? syl : soundLen);
+            const int len = std::max (16, std::min (cl, (int) std::round (h.len)));
+            const int at = (int) std::round (h.t);
+            if (at >= RL) continue;
+            Audio chunk;
+            chunk.resize (len);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < len; ++i) chunk.ch[c][(size_t) i] = cs + i < m.size() ? m.ch[c][(size_t) (cs + i)] : 0.0f;
+            if (rise > 0.0) pitchShift (chunk, sr, semisAt (at + len * 0.5));
+            for (auto& c : chunk.ch) fadeEdges (c, 0, len, (h.stage == 0 && h.rep == 0) ? 0 : std::max (4, (int) (sr * 0.0005)), std::min (len / 3, std::max (8, (int) (sr * 0.004))));
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < len && at + i < RL; ++i) out.ch[c][(size_t) (at + i)] += chunk.ch[c][(size_t) i];
+            riserSteps.push_back ({ at, std::min ((int) std::round (h.len), RL - at), h.stage, h.rep });
+            ++counts[h.stage];
+        }
+        // the freeze: the vowel held as one smooth, rising tone
+        {
+            const int frLen = RL - F;
+            const int grain = (int) (sr * 0.060);
+            const double centre = vowelC;
+            std::vector<double> jitter (4096);
+            for (auto& j : jitter) j = (uni (rng) - 0.5) * 0.15 * soundLen;
+            double eV = 1e-12;
+            for (int i = soundStart; i < soundStart + soundLen; ++i) eV += std::pow (m.ch[0][(size_t) i], 2);
+            for (int c = 0; c < 2; ++c)
+            {
+                auto fr = granular (m.ch[c], frLen, grain,
+                                    [&] (double t) { return centre + jitter[(size_t) ((int) (t / (grain / 4.0)) & 4095)]; },
+                                    [&] (double t) { return std::pow (2.0, semisAt (F + t) / 12.0); });
+                fadeEdges (fr, 0, frLen, (int) (sr * 0.015), 0);
+                for (int i = 0; i < frLen; ++i) out.ch[c][(size_t) (F + i)] += fr[(size_t) i];
+            }
+            for (int k = 0; F + k * (int) sixteenth < RL; ++k)
+                riserSteps.push_back ({ F + k * (int) sixteenth, std::min ((int) sixteenth, RL - F - k * (int) sixteenth), 3, k });
+        }
+        // Build (louder towards the end) + Filter Sweep (starts thin and opens up)
+        const double build = s.get ("freezeriser.build") / 100.0, sweep = s.get ("freezeriser.filter") / 100.0;
+        for (int c = 0; c < 2; ++c)
+        {
+            Biquad lp;
+            const double f0 = 20000.0 * std::pow (400.0 / 20000.0, sweep);
+            for (int i = 0; i < RL; ++i)
+            {
+                const double x = (double) i / RL;
+                float v = out.ch[c][(size_t) i] * (float) (1.0 - 0.8 * build * (1.0 - x));
+                if (sweep > 0.0)
+                {
+                    if ((i & 31) == 0) lp.set (false, std::min (sr * 0.45, f0 * std::pow (20000.0 / f0, x)), 0.707, sr);
+                    v = lp.process (v);
+                }
+                out.ch[c][(size_t) i] = v;
+            }
+        }
+        // Ending
+        const int ending = std::clamp (s.geti ("freezeriser.ending"), 0, 2);
+        if (ending == 1)
+            for (auto& c : out.ch) { fadeEdges (c, 0, RL, 0, (int) spb); c[(size_t) RL - 1] = 0.0f; }
+        else
+            for (auto& c : out.ch) fadeEdges (c, 0, RL, 0, std::max (8, (int) (sr * 0.003)));   // dead stop on the bar line
+        if (splash)
+        {
+            // a short burst of reverb + echo from the last sound, ringing about a beat into the drop
+            Reverb rv (sr, 0.9, 0.3);
+            const int feedFrom = std::max (0, RL - (int) (spb / 2.0));
+            Audio sp;
+            sp.resize (splashLen);
+            for (int i = feedFrom; i < RL; ++i)
+            {
+                const float mm = 0.5f * (out.ch[0][(size_t) i] + out.ch[1][(size_t) i]);
+                rv.tick (0, mm);
+                rv.tick (1, mm);
+            }
+            const int echoD = (int) (spb / 2.0), echoSrc = std::max (0, RL - (int) (spb / 4.0));
+            for (int i = 0; i < splashLen; ++i)
+            {
+                sp.ch[0][(size_t) i] = rv.tick (0, 0.0f);
+                sp.ch[1][(size_t) i] = rv.tick (1, 0.0f);
+                if (i >= echoD - (RL - echoSrc) && i < echoD)
+                {
+                    const int srcI = echoSrc + (i - (echoD - (RL - echoSrc)));
+                    sp.ch[0][(size_t) i] += 0.35f * out.ch[1][(size_t) srcI];
+                    sp.ch[1][(size_t) i] += 0.35f * out.ch[0][(size_t) srcI];
+                }
+            }
+            const float spk = sp.peak(), target = 0.5f * std::max (1e-4f, out.peak());
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < splashLen; ++i)
+                {
+                    const float env = (float) std::pow (1.0 - (double) (i + 1) / splashLen, 2.0);   // reaches exactly zero
+                    out.ch[c][(size_t) (RL + i)] = sp.ch[c][(size_t) i] * (target / std::max (1e-6f, spk)) * env;
+                }
+        }
+        a = std::move (out);
+
+        char buf[200];
+        const double frBeats = (RL - F) / spb;
+        char frTxt[32];
+        if (std::fmod (frBeats, 4.0) < 0.01) std::snprintf (frTxt, sizeof (frTxt), "%d bar%s", (int) std::round (frBeats / 4.0), frBeats > 4.01 ? "s" : "");
+        else std::snprintf (frTxt, sizeof (frTxt), "%g beats", std::round (frBeats * 4.0) / 4.0);
+        std::snprintf (buf, sizeof (buf), "word x%d \xC2\xB7 syllable x%d \xC2\xB7 sound x%d \xC2\xB7 freeze %s", counts[0], counts[1], counts[2], frTxt);
+        R.riserText = buf;
+        for (int k = 0; k < 3; ++k) R.riserCounts[k] = counts[k];
+        R.summary = std::string ("riser ") + std::to_string ((int) riserBars[std::clamp (s.geti ("freezeriser.length"), 0, 4)]) + (RL > bar * 1.01 ? " bars" : " bar")
+                    + (ending == 2 ? " + splash" : "");
+        tags.push_back ("freezeriser");
+    }
+
     // ---------------- STRETCH ----------------
-    if (s.on ("stretch"))
+    if (s.on ("stretch") && ! riserOn)
     {
         const int n0 = a.size();
         double factor;
@@ -623,7 +879,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     // ---------------- target length ----------------
     const int lenIdx = std::clamp (s.geti ("length"), 0, 5);
     static const double lenBars[6] = { 0.0, 0.5, 1.0, 2.0, 4.0, 8.0 };
-    const bool chopOn = s.on ("chop");
+    const bool chopOn = s.on ("chop") && ! riserOn;
     const int divIdx = s.geti ("chop.div");
     const double div = divToSamples (divIdx, spb);
     static const int divDen[4] = { 4, 8, 16, 32 };
@@ -639,9 +895,10 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     }
 
     // ---------------- 2+3. CHOP + SHUFFLE ----------------
-    std::vector<Step> steps;
-    const bool shufOn = s.on ("shuffle");
+    std::vector<Step> steps = riserSteps;
+    const bool shufOn = s.on ("shuffle") && ! riserOn;
     const double shufAmt = s.get ("shuffle.amount") / 100.0;
+    if (! riserOn)   // Freeze Riser makes its own timeline
     {
         const int N = std::max (1, (int) std::round (L / div));
         const int T = std::max (1, (int) std::round (target / div));
@@ -711,7 +968,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     }
 
     // ---------------- 4. SPEED (half / double / triple / quad) ----------------
-    if (s.on ("halfdbl"))
+    if (s.on ("halfdbl") && ! riserOn)
     {
         static const double speeds[4] = { 0.5, 2.0, 3.0, 4.0 };
         static const char* names[4] = { "half", "double", "triple", "quad" };

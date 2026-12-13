@@ -46,7 +46,30 @@ vox::Settings VoxProcessor::currentSettings() const
     vox::Settings s = vox::Settings::defaults();
     for (auto& kv : s.v)
         kv.second = (double) settings.getProperty (idFor (kv.first), kv.second);
+    if (hasSelection())   // the highlight travels with the render, but isn't part of the settings tree (so not in recipes)
+    {
+        s.set ("sel.start", selStart);
+        s.set ("sel.end", selEnd);
+    }
     return s;
+}
+
+void VoxProcessor::setSelection (double startSec, double endSec)
+{
+    if (endSec < startSec) std::swap (startSec, endSec);
+    selStart = juce::jlimit (0.0, getSourceSeconds(), startSec);
+    selEnd = juce::jlimit (0.0, getSourceSeconds(), endSec);
+    if (selEnd - selStart < 0.02) { clearSelection(); return; }
+    if (wantResult) dirtyTicks = 2;
+    sendChangeMessage();
+}
+
+void VoxProcessor::clearSelection()
+{
+    const bool had = hasSelection();
+    selStart = selEnd = -1.0;
+    if (had && wantResult) dirtyTicks = 2;
+    sendChangeMessage();
 }
 
 void VoxProcessor::applySettings (const vox::Settings& s)
@@ -95,6 +118,7 @@ bool VoxProcessor::loadFile (const juce::File& f, juce::String& error)
     sourceOrig = std::move (buf);
     sourceOrigSr = r->sampleRate;
     sourceName = f.getFileNameWithoutExtension();
+    selStart = selEnd = -1.0;   // a new vocal starts with no highlight
     resampleSource();
     generate (true);
     return true;
@@ -388,6 +412,8 @@ void VoxProcessor::getStateInformation (juce::MemoryBlock& dest)
     st.appendChild (settings.createCopy(), nullptr);
     st.setProperty ("seed", (int) seed, nullptr);
     st.setProperty ("hasResult", wantResult, nullptr);
+    st.setProperty ("selStart", selStart, nullptr);
+    st.setProperty ("selEnd", selEnd, nullptr);
     if (hasSource())
     {
         st.setProperty ("sourceName", sourceName, nullptr);
@@ -415,8 +441,9 @@ void VoxProcessor::setStateInformation (const void* data, int size)
     const juce::String wavB64 = st.getProperty ("sourceWav").toString();
     const juce::String name = st.getProperty ("sourceName").toString();
     const uint32_t savedSeed = (uint32_t) (int) st.getProperty ("seed", 1);
+    const double savedSelS = (double) st.getProperty ("selStart", -1.0), savedSelE = (double) st.getProperty ("selEnd", -1.0);
 
-    juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this, s, hadResult, wavB64, name, savedSeed] {
+    juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this, s, hadResult, wavB64, name, savedSeed, savedSelS, savedSelE] {
         if (safe == nullptr) return;
         wantResult = false;
         applySettings (s);
@@ -439,6 +466,8 @@ void VoxProcessor::setStateInformation (const void* data, int size)
                 }
             }
         }
+        selStart = savedSelS;
+        selEnd = savedSelE;
         dirtyTicks = -1;
         if (hadResult && hasSource()) generate (false);
         else sendChangeMessage();

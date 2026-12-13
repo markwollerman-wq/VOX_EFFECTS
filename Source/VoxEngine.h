@@ -32,6 +32,9 @@ struct RenderResult
     std::string tag;           // "chop16-shatter-leadin" for file names
     int detectedMidi = -1;     // main note of the vocal before Key shift (-1 = not sure)
     int keyShift = 0;          // semitones applied by the KEY control
+    std::string riserText;     // Freeze Riser readout, e.g. "word x6 . syllable x8 . sound x16 . freeze 2 bars"
+    int riserCounts[3] = { 0, 0, 0 };   // word / syllable / sound repeats
+    bool riserUsedSelection = false;
     bool ok = false;
 };
 

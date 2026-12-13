@@ -188,6 +188,26 @@ void WaveView::paint (juce::Graphics& g)
         g.setFont (boldFont (10.0f));
         g.drawText ("VOCAL", (int) x + 4, (int) r.getY() + 4, 60, 12, juce::Justification::left);
     }
+    if (selA >= 0.0 && selB > selA)
+    {
+        const float x0 = wr.getX() + wr.getWidth() * (float) selA, x1 = wr.getX() + wr.getWidth() * (float) selB;
+        g.setColour (red.withAlpha (0.16f));
+        g.fillRect (juce::Rectangle<float> (x0, r.getY() + 3, x1 - x0, r.getHeight() - 6));
+        g.setColour (red);
+        g.fillRect (x0 - 1.0f, r.getY() + 3, 2.0f, r.getHeight() - 6);
+        g.fillRect (x1 - 1.0f, r.getY() + 3, 2.0f, r.getHeight() - 6);
+        g.fillRoundedRectangle (x0 - 5.0f, r.getY() + 3, 10.0f, 14.0f, 3.0f);
+        g.fillRoundedRectangle (x1 - 5.0f, r.getY() + 3, 10.0f, 14.0f, 3.0f);
+        g.setFont (boldFont (10.0f));
+        g.setColour (juce::Colours::white);
+        g.drawText ("HIGHLIGHT", (int) x0 + 8, (int) r.getY() + 4, 80, 12, juce::Justification::left);
+    }
+    if (hint.isNotEmpty())
+    {
+        g.setFont (boldFont (11.0f));
+        g.setColour (textDim);
+        g.drawText (hint, r.reduced (10, 4).toNearestInt(), juce::Justification::bottomRight);
+    }
     if (playhead >= 0.0)
     {
         g.setColour (juce::Colours::white.withAlpha (0.8f));
@@ -196,8 +216,51 @@ void WaveView::paint (juce::Graphics& g)
 }
 
 // ================================================================== EffectTile
+void WaveView::mouseDown (const juce::MouseEvent& e)
+{
+    dragMode = 0;
+    if (! selectable || audio == nullptr || audio->size() == 0) return;
+    const auto wr = waveArea();
+    auto xOf = [&] (double f) { return wr.getX() + wr.getWidth() * (float) f; };
+    const float x = e.position.x;
+    if (selA >= 0.0 && std::abs (x - xOf (selA)) < 7.0f) dragMode = 1;
+    else if (selA >= 0.0 && std::abs (x - xOf (selB)) < 7.0f) dragMode = 2;
+    else { dragMode = 3; anchor = fracAt (x); }
+}
+
+void WaveView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragMode == 0) { if (onDrag) onDrag (e); return; }
+    const double f = fracAt (e.position.x);
+    if (dragMode == 1) selA = std::min (f, selB - 0.002);
+    else if (dragMode == 2) selB = std::max (f, selA + 0.002);
+    else
+    {
+        if (e.getDistanceFromDragStart() < 3) return;
+        selA = std::min (anchor, f);
+        selB = std::max (anchor, f);
+    }
+    repaint();
+}
+
+void WaveView::mouseUp (const juce::MouseEvent& e)
+{
+    const bool moved = dragMode == 1 || dragMode == 2 || (dragMode == 3 && e.getDistanceFromDragStart() >= 3);
+    if (moved && selA >= 0.0 && selB > selA && onSelectionChanged) onSelectionChanged (selA, selB);
+    dragMode = 0;
+}
+
+void WaveView::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (! selectable || selA < 0.0) return;
+    selA = selB = -1.0;
+    repaint();
+    if (onSelectionCleared) onSelectionCleared();
+}
+
 void EffectTile::paint (juce::Graphics& g)
 {
+    if (dim) g.beginTransparencyLayer (0.3f);
     auto r = getLocalBounds().toFloat().reduced (2.0f);
     g.setColour (on ? juce::Colour (0xff1a080c) : panel2);
     g.fillRoundedRectangle (r, 6.0f);
@@ -222,6 +285,7 @@ void EffectTile::paint (juce::Graphics& g)
     g.setFont (boldFont (13.5f));
     g.setColour (on ? juce::Colours::white : textDim);
     g.drawFittedText (name, getLocalBounds().withTrimmedLeft (34).withTrimmedRight (4), juce::Justification::centredLeft, 1, 0.75f);
+    if (dim) g.endTransparencyLayer();
 }
 
 void EffectTile::mouseUp (const juce::MouseEvent& e)
@@ -296,6 +360,13 @@ VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
     // source
     sourceView.emptyText = "DROP VOCAL HERE\n(from Ableton or Finder)";
     sourceView.title = "SOURCE";
+    sourceView.selectable = true;
+    sourceView.onSelectionChanged = [this] (double a, double b) {
+        const double dur = proc.getSourceSeconds();
+        proc.setSelection (a * dur, b * dur);
+        setStatus ("Highlighted " + juce::String ((b - a) * dur, 2) + " s for FREEZE RISER. Double-click to clear.");
+    };
+    sourceView.onSelectionCleared = [this] { proc.clearSelection(); setStatus ("Highlight cleared: FREEZE RISER uses the whole vocal."); };
     addAndMakeVisible (sourceView);
     browseBtn.onClick = [this] {
         chooser = std::make_unique<juce::FileChooser> ("Choose a vocal", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
@@ -424,6 +495,8 @@ VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
     setSize (1000, 942);   // last, once every control exists
     refreshRecipes();
     refreshAll();
+    for (int i = 0; i < (int) vox::effects().size(); ++i)
+        if (vox::effects()[(size_t) i].id == "shatter") selected = i;
     selectEffect (selected);
     startTimerHz (30);
 }
@@ -614,6 +687,7 @@ void VoxEditor::buildSettingsPanel()
         { "halfdbl", "Half doubles the length. Double/Triple/Quad repeat the pattern 2/3/4x." },
         { "telephone", "Phone or radio speaker: thin, small and lo-fi." },
         { "tailout", "Echo or reverb ringing out after the vocal." },
+        { "freezeriser", "Highlight a section on the SOURCE waveform, then build a riser from it." },
         { "leadout", "Swell/roll out of the last sound. The file ends on a bar line." },
         { "overdrive", "Like Ableton's Overdrive: band-pass into warm drive." },
         { "delay", "Like Ableton's Delay. Echoes ring out past the end." },
@@ -647,8 +721,11 @@ void VoxEditor::buildSettingsPanel()
 
 void VoxEditor::refreshTiles()
 {
+    const bool riserOn = proc.getSetting ("freezeriser.on") > 0.5;
     for (int i = 0; i < tiles.size(); ++i)
     {
+        const auto& id = vox::effects()[(size_t) i].id;
+        tiles[i]->dim = riserOn && (id == "stretch" || id == "chop" || id == "shuffle" || id == "halfdbl");
         tiles[i]->on = proc.getSetting (vox::effects()[(size_t) i].id + ".on") > 0.5;
         tiles[i]->selected = i == selected;
         tiles[i]->repaint();
@@ -658,7 +735,12 @@ void VoxEditor::refreshTiles()
 void VoxEditor::refreshLength()
 {
     const int li = (int) proc.getSetting ("length");
-    for (int i = 0; i < lengthBtns.size(); ++i) lengthBtns[i]->setToggleState (i == li, juce::dontSendNotification);
+    const bool riserOn = proc.getSetting ("freezeriser.on") > 0.5;   // Freeze Riser has its own Riser Length
+    for (int i = 0; i < lengthBtns.size(); ++i)
+    {
+        lengthBtns[i]->setToggleState (i == li, juce::dontSendNotification);
+        lengthBtns[i]->setEnabled (! riserOn);
+    }
 }
 
 void VoxEditor::refreshRecipes()
@@ -687,6 +769,14 @@ void VoxEditor::refreshAll()
 
     const auto res = proc.getResult();
     sourceView.audio = proc.hasSource() ? &proc.getSourceAudio() : nullptr;
+    {
+        const double dur = std::max (1e-6, proc.getSourceSeconds());
+        sourceView.selA = proc.hasSelection() ? proc.getSelectionStart() / dur : -1.0;
+        sourceView.selB = proc.hasSelection() ? proc.getSelectionEnd() / dur : -1.0;
+        const bool riserOn = proc.getSetting ("freezeriser.on") > 0.5;
+        sourceView.hint = ! (riserOn && proc.hasSource()) ? juce::String()
+                        : (proc.hasSelection() ? "double-click to clear the highlight" : "drag across the waveform to highlight what FREEZE RISER uses");
+    }
     sourceView.sampleRate = proc.getRenderSampleRate();
     if (res && proc.hasSource())
     {
@@ -745,6 +835,14 @@ void VoxEditor::updateSettingsTitle()
     if (e.id == "prestutter")   // live preview of the pattern
         t << "      " << juce::String::fromUTF8 (vox::preStutterText ((int) std::lround (proc.getSetting ("prestutter.variance")),
                                                                       proc.getSetting ("prestutter.gap") > 0.5).c_str());
+    if (e.id == "freezeriser")   // live readout of the stages
+    {
+        const auto res = proc.getResult();
+        if (proc.getSetting ("freezeriser.on") > 0.5 && res && ! res->riserText.empty())
+            t << "      " << juce::String::fromUTF8 (res->riserText.c_str()) << (res->riserUsedSelection ? "   (highlight)" : "   (whole vocal)");
+        else
+            t << "      switch it on to see the stages";
+    }
     settingsTitle.setText (t, juce::dontSendNotification);
 }
 
