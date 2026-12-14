@@ -145,6 +145,12 @@ struct Biquad
         else          { b0 = (1 - cw) / 2; b1 = 1 - cw;    b2 = (1 - cw) / 2; }
         b0 /= a0; b1 /= a0; b2 /= a0; a1 = -2 * cw / a0; a2 = (1 - al) / a0;
     }
+    void setPeak (double f, double q, double gainDb, double sr)   // bell EQ boost/cut
+    {
+        const double A = std::pow (10.0, gainDb / 40.0), w0 = 2.0 * kPi * std::min (f, sr * 0.45) / sr, al = std::sin (w0) / (2.0 * q), cw = std::cos (w0);
+        const double a0 = 1.0 + al / A;
+        b0 = (1.0 + al * A) / a0; b1 = -2.0 * cw / a0; b2 = (1.0 - al * A) / a0; a1 = -2.0 * cw / a0; a2 = (1.0 - al / A) / a0;
+    }
     float process (float x)
     {
         const double y = b0 * x + z1;
@@ -1387,8 +1393,154 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         tags.push_back ("overdrive");
     }
 
-    // ---------------- TELEPHONE ----------------
-    if (s.on ("telephone"))
+    // ---------------- TELEPHONE: Airline PA / Airport Terminal + chime ----------------
+    Audio chimeAudio;          // the two-tone "ding-dong", placed before and/or after the vocal further down
+    int chimeMode = 0;         // 0 off, 1 before, 2 before + after
+    if (s.on ("telephone") && s.geti ("telephone.chime") > 0)
+    {
+        chimeMode = std::clamp (s.geti ("telephone.chime"), 0, 2);
+        const bool terminalChime = s.geti ("telephone.type") == 5;
+        const int gap = (int) std::round (spb);                       // "ding" ... one beat ... "dong"
+        const int len = gap + (int) (sr * 1.8);
+        chimeAudio.resize (len);
+        const double tones[2] = { 987.77, 783.99 };                   // B5 then G5
+        for (int t = 0; t < 2; ++t)
+            for (int i = 0; i < len - t * gap; ++i)
+            {
+                const double tt = i / sr;
+                const double env = std::min (1.0, tt / 0.003);
+                const double f = tones[t];
+                const double v = env * (0.80 * std::exp (-tt / 0.55) * std::sin (2 * kPi * f * tt)
+                                      + 0.25 * std::exp (-tt / 0.20) * std::sin (2 * kPi * 2.0 * f * tt)
+                                      + 0.08 * std::exp (-tt / 0.10) * std::sin (2 * kPi * 3.01 * f * tt));
+                chimeAudio.ch[0][(size_t) (t * gap + i)] += (float) v;
+                chimeAudio.ch[1][(size_t) (t * gap + i)] += (float) v;
+            }
+        for (int c = 0; c < 2; ++c)   // it plays through the same ceiling speakers
+        {
+            Biquad hp, lp, pk;
+            hp.set (true, 280.0, 0.7, sr); lp.set (false, 4500.0, 0.7, sr); pk.setPeak (1600.0, 1.2, 6.0, sr);
+            for (auto& x : chimeAudio.ch[c]) x = pk.process (lp.process (hp.process (x)));
+        }
+        if (terminalChime)
+        {
+            Reverb rv (sr, 0.97, 0.45);
+            for (int i = 0; i < len; ++i)
+            {
+                const float m = 0.5f * (chimeAudio.ch[0][(size_t) i] + chimeAudio.ch[1][(size_t) i]);
+                chimeAudio.ch[0][(size_t) i] += 0.5f * rv.tick (0, m);
+                chimeAudio.ch[1][(size_t) i] += 0.5f * rv.tick (1, m);
+            }
+        }
+        for (auto& c : chimeAudio.ch) fadeEdges (c, 0, len, 0, (int) (sr * 0.3));
+        const float g = 0.6f * std::max (0.05f, a.peak()) / std::max (1e-6f, chimeAudio.peak());
+        for (auto& c : chimeAudio.ch) for (auto& x : c) x *= g;
+    }
+    if (s.on ("telephone") && s.geti ("telephone.type") >= 4)
+    {
+        const bool terminal = s.geti ("telephone.type") == 5;
+        const double drive = s.get ("telephone.drive") / 100.0, noise = s.get ("telephone.noise") / 100.0, mix = s.get ("telephone.mix") / 100.0;
+        const Audio dry = a;
+        const int n = a.size();
+        double eIn = 1e-12;
+        for (int c = 0; c < 2; ++c) for (float x : dry.ch[c]) eIn += (double) x * x;
+
+        // 1) handset mic + PA leveller: strong, fast compression, so everything sits at one loud level
+        Audio w = dry;
+        {
+            const double aA = std::exp (-1.0 / (sr * 0.003)), aR = std::exp (-1.0 / (sr * 0.080));
+            double env = 0.0, pk = 1e-6;
+            for (int i = 0; i < n; ++i) pk = std::max (pk, (double) std::max (std::abs (dry.ch[0][(size_t) i]), std::abs (dry.ch[1][(size_t) i])));
+            const double thr = pk * 0.1;   // -20 dB under the loudest part
+            for (int i = 0; i < n; ++i)
+            {
+                const double x = std::max (std::abs (dry.ch[0][(size_t) i]), std::abs (dry.ch[1][(size_t) i]));
+                env = x > env ? aA * env + (1 - aA) * x : aR * env + (1 - aR) * x;
+                const float g = (float) (env > thr ? std::pow (thr / env, 1.0 - 1.0 / 8.0) : 1.0);
+                w.ch[0][(size_t) i] *= g;
+                w.ch[1][(size_t) i] *= g;
+            }
+        }
+        // 2) small ceiling speakers: narrow, with the boxy/nasal bump, a little breakup
+        for (int c = 0; c < 2; ++c)
+        {
+            Biquad hp1, hp2, lp1, lp2, pk1;
+            hp1.set (true, terminal ? 350.0 : 280.0, 0.7, sr); hp2.set (true, terminal ? 350.0 : 280.0, 0.7, sr);
+            lp1.set (false, 4000.0, 0.7, sr); lp2.set (false, 4000.0, 0.7, sr);   // steep top cut: small, dull ceiling speakers
+            pk1.setPeak (1600.0, 1.2, 7.0, sr);
+            const double g = 1.0 + drive * 6.0;
+            for (int i = 0; i < n; ++i)
+            {
+                float x = pk1.process (lp2.process (lp1.process (hp2.process (hp1.process (w.ch[c][(size_t) i])))));
+                w.ch[c][(size_t) i] = (float) (std::tanh (x * g * 4.0) / 4.0);
+            }
+        }
+        // 3) many speakers along the cabin / hall: the same voice arriving a little later from further away
+        {
+            static const double cabL[4] = { 0.0, 6.0, 14.0, 23.0 }, cabR[4] = { 0.0, 9.0, 17.0, 27.0 }, cabG[4] = { 1.0, 0.55, 0.40, 0.28 };
+            static const double halL[4] = { 0.0, 38.0, 77.0, 121.0 }, halR[4] = { 0.0, 47.0, 93.0, 140.0 }, halG[4] = { 0.8, 0.55, 0.42, 0.30 };
+            const double* dl = terminal ? halL : cabL; const double* dr = terminal ? halR : cabR; const double* gg = terminal ? halG : cabG;
+            Audio sm;
+            sm.resize (n);
+            for (int k = 0; k < 4; ++k)
+            {
+                const int oL = (int) (sr * dl[k] / 1000.0), oR = (int) (sr * dr[k] / 1000.0);
+                for (int i = 0; i < n; ++i)
+                {
+                    if (i - oL >= 0) sm.ch[0][(size_t) i] += (float) gg[k] * w.ch[0][(size_t) (i - oL)];
+                    if (i - oR >= 0) sm.ch[1][(size_t) i] += (float) gg[k] * w.ch[1][(size_t) (i - oR)];
+                }
+            }
+            w = std::move (sm);
+        }
+        // 4) the space: a tight metal tube (cabin) or a big echoey terminal
+        {
+            Reverb rv (sr, terminal ? 0.97 : 0.25, terminal ? 0.45 : 0.7);
+            const float wet = terminal ? 0.55f : 0.18f;
+            const int pre = terminal ? (int) (sr * 0.06) : 0;
+            std::vector<float> pd ((size_t) pre + 1, 0.0f);
+            for (int i = 0; i < n; ++i)
+            {
+                const float m = 0.5f * (w.ch[0][(size_t) i] + w.ch[1][(size_t) i]);
+                pd[(size_t) (i % (pre + 1))] = m;
+                const float in = pre > 0 ? pd[(size_t) ((i + 1) % (pre + 1))] : m;
+                w.ch[0][(size_t) i] += wet * rv.tick (0, in);
+                w.ch[1][(size_t) i] += wet * rv.tick (1, in);
+            }
+        }
+        // level back to the dry vocal's loudness
+        double eW = 1e-12;
+        for (int c = 0; c < 2; ++c) for (float x : w.ch[c]) eW += (double) x * x;
+        const float lm = (float) std::clamp (std::sqrt (eIn / eW), 0.05, 30.0);
+        const float rms = (float) std::sqrt (eIn / (2.0 * std::max (1, n)));
+        // 5) background: engine drone + air hiss (cabin), or distant crowd murmur (terminal)
+        {
+            std::normal_distribution<float> gauss (0.0f, 1.0f);
+            Biquad nl[2], nh[2], bp1[2], bp2[2];
+            float brown[2] = { 0.0f, 0.0f };
+            for (int c = 0; c < 2; ++c)
+            {
+                nl[c].set (false, 220.0, 0.7, sr); nh[c].set (true, 4000.0, 0.7, sr);
+                bp1[c].set (true, 300.0, 0.7, sr); bp2[c].set (false, 1500.0, 0.7, sr);
+            }
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < 2; ++c)
+                {
+                    float nz;
+                    if (! terminal)
+                    {
+                        brown[c] = 0.995f * brown[c] + 0.05f * gauss (rng);
+                        nz = nl[c].process (brown[c]) * 2.5f + 0.12f * nh[c].process (gauss (rng))
+                           + 0.15f * (float) std::sin (2 * kPi * 110.0 * i / sr);
+                    }
+                    else
+                        nz = bp2[c].process (bp1[c].process (gauss (rng))) * (float) (0.6 + 0.4 * std::sin (2 * kPi * 0.7 * i / sr + c));
+                    a.ch[c][(size_t) i] = (float) (dry.ch[c][(size_t) i] * (1.0 - mix) + (w.ch[c][(size_t) i] * lm + nz * noise * rms * 0.5f) * mix);
+                }
+        }
+        tags.push_back (terminal ? "terminal-pa" : "airline-pa");
+    }
+    else if (s.on ("telephone"))
     {
         const int type = std::clamp (s.geti ("telephone.type"), 0, 3);   // landline, cell, walkie, old radio
         const double drive = s.get ("telephone.drive") / 100.0, noise = s.get ("telephone.noise") / 100.0, mix = s.get ("telephone.mix") / 100.0;
@@ -1797,9 +1949,10 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
 
     // ---------------- place Pre Stutter + Lead In in front of the vocal ----------------
     // Both end exactly where the vocal starts; the front is padded to whole bars so the vocal lands on a bar line.
-    if (stutAudio.size() > 0 || leadAudio.size() > 0)
+    const int chimeLead = chimeMode > 0 ? (int) std::round (2.0 * spb) : 0;   // "ding" 2 beats before the vocal, "dong" 1 beat before
+    if (stutAudio.size() > 0 || leadAudio.size() > 0 || chimeLead > 0)
     {
-        const int front = std::max (stutAudio.size(), leadAudio.size());
+        const int front = std::max ({ stutAudio.size(), leadAudio.size(), chimeLead });
         leadBars = std::max (1, (int) std::ceil (front / bar - 1e-6));
         const int prefix = (int) std::round (leadBars * bar);
         Audio out;
@@ -1809,6 +1962,8 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
             for (int i = 0; i < leadAudio.size(); ++i) out.ch[c][(size_t) (prefix - leadAudio.size() + i)] += leadAudio.ch[c][(size_t) i];
             for (int i = 0; i < stutAudio.size(); ++i) out.ch[c][(size_t) (prefix - stutAudio.size() + i)] += stutAudio.ch[c][(size_t) i];
             for (int i = 0; i < a.size(); ++i) out.ch[c][(size_t) (prefix + i)] += a.ch[c][(size_t) i];
+            for (int i = 0; i < chimeAudio.size() && prefix - chimeLead + i < out.size(); ++i)
+                out.ch[c][(size_t) (prefix - chimeLead + i)] += chimeAudio.ch[c][(size_t) i];
         }
         a = std::move (out);
         vocalStart = prefix;
@@ -2030,6 +2185,26 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         a = std::move (out);
     }
 
+    // ---------------- chime after the announcement ----------------
+    if (chimeMode == 2 && chimeAudio.size() > 0)
+    {
+        const float pk = std::max (1e-6f, a.peak());
+        int lastLoud = vocalStart;
+        for (int i = a.size() - 1; i >= vocalStart; --i)
+            if (std::abs (a.ch[0][(size_t) i]) > pk * 0.05f || std::abs (a.ch[1][(size_t) i]) > pk * 0.05f) { lastLoud = i; break; }
+        const int at = lastLoud + (int) std::round (spb / 2.0);
+        const int needEnd = std::max (a.size(), at + chimeAudio.size());
+        const int newLen = vocalStart + (int) std::round (std::ceil ((needEnd - vocalStart) / bar - 1e-6) * bar);
+        Audio out;
+        out.resize (std::max (newLen, a.size()));
+        for (int c = 0; c < 2; ++c)
+        {
+            std::copy (a.ch[c].begin(), a.ch[c].end(), out.ch[c].begin());
+            for (int i = 0; i < chimeAudio.size(); ++i) out.ch[c][(size_t) (at + i)] += chimeAudio.ch[c][(size_t) i];
+        }
+        a = std::move (out);
+    }
+
     // ---------------- OTT (global, runs last) ----------------
     // Three-band upward + downward compression in the style of the famous "over the top" preset. Depth = dry/wet.
     if (s.geti ("ott") == 1 && s.get ("ott.depth") > 0.0)
@@ -2133,6 +2308,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     if (s.geti ("ott") == 1) R.summary += " + OTT";
     if (s.on ("prestutter")) R.summary += " + pre stutter";
     if (leadOn) R.summary += " + lead in";
+    if (chimeMode > 0) R.summary += chimeMode == 2 ? " + chimes" : " + chime";
     if (vocalStart > 0) R.summary += ", vocal at bar " + std::to_string (leadBars + 1);
 
     for (size_t i = 0; i < tags.size(); ++i) R.tag += (i ? "-" : "") + tags[i];

@@ -1,8 +1,10 @@
-# VOX Effects (WOLLER): v1.6.1
+# VOX Effects (WOLLER): v1.6.3
 
 Drop in a vocal, set its key, switch on any mix of 24 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
 ![VOX Effects](screenshot.png)
+
+**Window size:** the plugin opens at 80% so it fits a laptop screen. Use the **SIZE** menu in the header (60–100%) or drag the bottom-right corner; everything scales together and the size is remembered with your set.
 
 ## How to use it
 
@@ -38,7 +40,7 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 | **Gate** | Rhythmic volume chops, locked to the beat. | Pattern, Depth |
 | **Robot** | Metallic, vocoder-like tone. | Tone, Mix |
 | **Overdrive** | Like Ableton's Overdrive: the vocal is band-pass filtered, then driven into warm distortion. Defaults: 1.96 kHz, width 3.16, Drive 41%, Tone 50%, Dynamics 21%, Dry/Wet 100%. | Freq, Width, Drive, Tone, Dynamics, Dry/Wet |
-| **Telephone** | Phone or radio speaker. Landline is the classic thin sound, Cell is crunchy with dropouts, Walkie-talkie is harsh with a squelch at the start and end, and Old radio is warm and muffled with crackle. | Type, Drive, Noise, Mix |
+| **Telephone** | Phone, radio or PA speaker. Landline is the classic thin sound, Cell is crunchy with dropouts, Walkie-talkie is harsh with a squelch at the start and end, and Old radio is warm and muffled with crackle. **Airline PA** is a pilot's cabin announcement: a close handset mic levelled flat by heavy compression, small boxy ceiling speakers, the voice arriving from several speakers along the cabin, a tight metal-tube reflection, and engine drone plus air hiss (Noise sets how much). **Airport Terminal** is a gate announcement: the same PA in a big echoey hall with distant crowd murmur. **Chime** adds the two-tone "ding-dong": Before (ding 2 beats and dong 1 beat before the vocal; the vocal moves to a bar line) or Before + After (again once the announcement ends; the file ends on a bar line). | Type, Drive, Noise, Mix, Chime |
 | **Shatter** | Distortion, bitcrush, a megaphone filter and a huge reverb/delay (the Crystal Castles–style sound). | Amount, Crush, Space, Mix |
 | **Delay** | Like Ableton's Delay, with times in 16th notes. The echoes ring out past the end of the vocal; the file gets longer by however long the repeats take to die away (rounded up to whole beats, max 8 bars). Defaults: L/R 2 (1/8), Link on, Offset 0%, Feedback 50%, Filter on at 1.06 kHz with width 2.51, Ping Pong off, Dry/Wet 25%. | Left, Right, Link, L/R Offset, Feedback, Filter, Freq, Width, Ping Pong, Dry/Wet |
 | **Auto Pan** | Like Auto Pan Legacy, synced to the tempo. At Phase 0° both sides move together, so it acts as a rhythmic volume pulse; set Phase to 180° for real left/right panning. Defaults: Amount 78.6%, Rate 1/4, Phase 0°, Offset 0°, Shape 36.5%, Saw Down, Invert on. | Amount, Rate, Phase, Offset, Shape, Waveform, Invert |
@@ -107,6 +109,8 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.6.3:** New Telephone types Airline PA and Airport Terminal, and a Chime option (Off / Before / Before + After) with the two-tone "ding-dong".
+- **v1.6.2:** Fix: the window was too tall for laptop screens (PREVIEW, LOOP, SAVE and DRAG went off screen). The interface now scales: opens at 80%, SIZE menu 60–100%, resizable corner, size saved with the set.
 - **v1.6.1:** Freeze Riser: Include Phrase (the phrase plays first, then the full-length build; LENGTH no longer applies), 32-bar option, new Smooth mode (repeats shrink and speed up gradually, freeze fades in, continuous pitch glide) and Blend knob. New PLAY SOURCE button (dry, plays the highlight, loops with LOOP). Settings panel shows two rows when an effect has many controls.
 - **v1.6.0:** New effect Freeze Riser (word → syllable → sound → freeze build-up with rising pitch), built from a highlight you drag on the source waveform. Endings: Cut, Fade, Cut + Splash.
 - **v1.5.0:** New effect Lead Out (Swell, Roll or Both after the vocal, the mirror of Lead In). New OTT button with Depth, running last. New LOOP button: playback repeats and live changes swap in seamlessly.

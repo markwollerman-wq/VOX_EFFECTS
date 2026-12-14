@@ -304,6 +304,61 @@ int main()
                 CHECK (nA > 0 && nB > nA && nC > nB && nC - nA >= 10, "pitch keeps gliding up (%d, %d, %d)", nA, nB, nC);
             }
         }
+
+        // ---------- v1.6.3: Airline PA / Airport Terminal + chime ----------
+        {
+            auto rClean = render (src, sr, bpm, Settings::defaults(), 1);
+            for (int ty : { 4, 5 })
+            {
+                Settings t = Settings::defaults();
+                t.set ("telephone.on", 1); t.set ("telephone.type", ty);
+                auto rt = render (src, sr, bpm, t, 1);
+                double e1 = 0, e2 = 0;
+                for (int i = 0; i < rt.audio.size(); ++i) { e1 += std::pow (rt.audio.ch[0][(size_t) i], 2); e2 += std::pow (rClean.audio.ch[0][(size_t) i], 2); }
+                const double lvl = 10 * std::log10 (e1 / e2);
+                CHECK (sane (rt) && std::abs (lvl) < 4.0 && rmsDiff (rt.audio, rClean.audio) > 0.02, "PA type %d: level %.1f dB", ty, lvl);
+                // the boxy ceiling-speaker band: play 80 Hz + 1.6 kHz + 9 kHz together, measure each inside one render
+                Audio tn;
+                tn.resize ((int) (sr * 0.6));
+                for (int i = 0; i < tn.size(); ++i)
+                    tn.ch[0][(size_t) i] = tn.ch[1][(size_t) i] = (float) (0.1 * (std::sin (2 * M_PI * 80.0 * i / sr) + std::sin (2 * M_PI * 1600.0 * i / sr) + std::sin (2 * M_PI * 9000.0 * i / sr)));
+                Settings tt = Settings::defaults();
+                tt.set ("trim.on", 0); tt.set ("telephone.on", 1); tt.set ("telephone.type", ty); tt.set ("telephone.noise", 0); tt.set ("telephone.drive", 0);
+                auto rb2 = render (tn, sr, bpm, tt, 1);
+                auto goertzel = [&] (double f) {
+                    double s1 = 0, s2 = 0;
+                    const double k = 2 * std::cos (2 * M_PI * f / sr);
+                    const int a0 = (int) (sr * 0.2), a1 = (int) (sr * 0.5);
+                    for (int i = a0; i < a1; ++i) { const double s0 = rb2.audio.ch[0][(size_t) i] + k * s1 - s2; s2 = s1; s1 = s0; }
+                    return 10 * std::log10 (s1 * s1 + s2 * s2 - k * s1 * s2 + 1e-12);
+                };
+                const double g80 = goertzel (80.0), g1600 = goertzel (1600.0), g9k = goertzel (9000.0);
+                std::printf ("  PA type %d: 80 Hz %.1f dB, 9 kHz %.1f dB, relative to 1.6 kHz\n", ty, g80 - g1600, g9k - g1600);
+                CHECK (g1600 - g80 > 15.0 && g1600 - g9k > 10.0, "PA type %d: narrow speaker band with the boxy mid bump", ty);
+            }
+            // chime before: ding 2 beats and dong 1 beat before the vocal, vocal on a bar line
+            Settings tc = Settings::defaults();
+            tc.set ("telephone.on", 1); tc.set ("telephone.type", 4); tc.set ("telephone.chime", 1); tc.set ("telephone.noise", 0);
+            auto rc = render (src, sr, bpm, tc, 1);
+            auto peakIn = [&] (const Audio& o, int a0, int a1) { double m = 0; for (int i = std::max (0, a0); i < std::min (o.size(), a1); ++i) m = std::max (m, (double) std::abs (o.ch[0][(size_t) i])); return m; };
+            const int vs = rc.vocalStart;
+            CHECK (vs == (int) std::round (bar), "chime: vocal moves to bar 2 (%d)", vs);
+            CHECK (peakIn (rc.audio, 0, vs - (int) (2 * spb) - (int) (sr * 0.002)) < 1e-4, "nothing before the ding");
+            CHECK (peakIn (rc.audio, vs - (int) (2 * spb), vs - (int) (2 * spb) + (int) (sr * 0.05)) > 0.05, "ding 2 beats before the vocal");
+            CHECK (peakIn (rc.audio, vs - (int) spb, vs - (int) spb + (int) (sr * 0.05)) > 0.05, "dong 1 beat before the vocal");
+            // before + after
+            tc.set ("telephone.chime", 2);
+            auto rc2 = render (src, sr, bpm, tc, 1);
+            CHECK (rc2.audio.size() > rc.audio.size() && std::abs (std::fmod ((double) (rc2.audio.size() - rc2.vocalStart), bar)) < 1.0, "chime after the announcement, file ends on a bar line");
+            std::printf ("  chimes: %s (%.2f bars)\n", rc2.summary.c_str(), rc2.audio.size() / bar);
+            // telephone off: no chime
+            tc.set ("telephone.on", 0);
+            CHECK (render (src, sr, bpm, tc, 1).vocalStart == 0, "no chime when Telephone is off");
+            // chime with lead in + pre stutter: still on a bar line
+            tc.set ("telephone.on", 1); tc.set ("leadin.on", 1); tc.set ("prestutter.on", 1); tc.set ("telephone.type", 5);
+            auto rc3 = render (src, sr, bpm, tc, 1);
+            CHECK (sane (rc3) && std::abs (std::fmod ((double) rc3.vocalStart, bar)) < 1.0, "chime + lead in + pre stutter + terminal: on the bar line");
+        }
         // ---------- v1.5: Lead Out ----------
         for (int st = 0; st < 3; ++st)
             for (int ll = 0; ll < 3; ++ll)

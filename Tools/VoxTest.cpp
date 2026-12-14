@@ -57,10 +57,11 @@ static void settle (VoxProcessor& p) { pump (300); for (int i = 0; i < 2000 && p
 static void snapshot (VoxProcessor& p, int selectIdx, const juce::File& out)
 {
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
-    auto* ve = dynamic_cast<VoxEditor*> (ed.get());
+    auto* wr = dynamic_cast<VoxEditorWrapper*> (ed.get());
+    auto* ve = &wr->getContent();
     ve->selectEffect (selectIdx);
     ve->refreshAll();
-    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+    auto img = ve->createComponentSnapshot (ve->getLocalBounds(), true, 1.0f);   // full-size picture of the interface
     out.deleteFile();
     juce::FileOutputStream os (out);
     juce::PNGImageFormat().writeImageToStream (img, os);
@@ -329,6 +330,51 @@ int main (int argc, char** argv)
         p.setPreviewingSource (false);
         p.resetAll();
         p.clearSelection();
+        settle (p);
+    }
+
+    std::cout << "v1.6.2: window size" << std::endl;
+    {
+        VoxProcessor pz;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (pz.createEditor());
+        check (ed->getWidth() == 800 && ed->getHeight() == 778, "opens at 80%: " + juce::String (ed->getWidth()) + " x " + juce::String (ed->getHeight()));
+        auto* wr = dynamic_cast<VoxEditorWrapper*> (ed.get());
+        wr->setScale (0.6f);
+        check (ed->getHeight() == 583 && std::abs (pz.getUiScale() - 0.6f) < 0.01f, "size menu 60%: " + juce::String (ed->getWidth()) + " x " + juce::String (ed->getHeight()));
+        // the bottom row (Preview / Loop / Save / Drag) must be inside the window at every size
+        for (float sc : { 0.6f, 0.7f, 0.8f, 0.9f, 1.0f })
+        {
+            wr->setScale (sc);
+            auto& c = wr->getContent();
+            float bx = 0.0f, by = (float) VoxEditor::designH;
+            c.getTransform().transformPoint (bx, by);
+            check (by <= (float) ed->getHeight() + 0.5f, "bottom row visible at " + juce::String (juce::roundToInt (sc * 100)) + "%");
+        }
+        juce::MemoryBlock stz;
+        wr->setScale (0.7f);
+        pz.getStateInformation (stz);
+        VoxProcessor pz2;
+        pz2.setStateInformation (stz.getData(), (int) stz.getSize());
+        pump (200);
+        std::unique_ptr<juce::AudioProcessorEditor> ed2 (pz2.createEditor());
+        check (ed2->getWidth() == 700, "window size remembered with the set (" + juce::String (ed2->getWidth()) + ")");
+        wr->setScale (0.8f);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        juce::FileOutputStream os (outDir.getChildFile ("screenshot_80pct.png"));
+        juce::PNGImageFormat().writeImageToStream (img, os);
+    }
+
+    std::cout << "v1.6.3: Airline PA + chime" << std::endl;
+    {
+        p.resetAll();
+        p.setSetting ("trim.on", 1);
+        p.setSetting ("telephone.on", 1);
+        p.setSetting ("telephone.type", 4);
+        p.setSetting ("telephone.chime", 2);
+        settle (p);
+        check (p.getResult()->vocalStart > 0 && p.makeFileName().contains ("airline-pa"), "Airline PA with chimes: " + p.makeFileName() + " / " + juce::String (p.getResult()->summary));
+        snapshot (p, fx ("telephone"), outDir.getChildFile ("screenshot_airline.png"));
+        p.resetAll();
         settle (p);
     }
 

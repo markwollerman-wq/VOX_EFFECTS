@@ -324,7 +324,7 @@ void DragHandle::mouseDrag (const juce::MouseEvent& e)
 }
 
 // ================================================================== Editor
-VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
+VoxEditor::VoxEditor (VoxProcessor& p) : proc (p)
 {
     setLookAndFeel (&lnf);
 
@@ -498,7 +498,11 @@ VoxEditor::VoxEditor (VoxProcessor& p) : AudioProcessorEditor (p), proc (p)
 
     proc.addChangeListener (this);
     proc.settings.addListener (this);
-    setSize (1000, 972);   // last, once every control exists
+    sizeBox.setTextWhenNothingSelected ("SIZE");
+    for (int pct : { 60, 70, 80, 90, 100 }) sizeBox.addItem ("SIZE " + juce::String (pct) + "%", pct);
+    sizeBox.onChange = [this] { if (! updatingUi && sizeBox.getSelectedId() > 0 && onScaleRequest) onScaleRequest (sizeBox.getSelectedId() / 100.0f); };
+    addAndMakeVisible (sizeBox);
+    setSize (designW, designH);   // last, once every control exists
     refreshRecipes();
     refreshAll();
     for (int i = 0; i < (int) vox::effects().size(); ++i)
@@ -568,6 +572,7 @@ void VoxEditor::resized()
 {
     const int W = getWidth();
     recipes.setBounds (W - 470, 14, 200, 32);
+    sizeBox.setBounds (W - 590, 14, 110, 32);
     saveRecipeBtn.setBounds (W - 264, 12, 130, 36);
     bpmLabel.setBounds (W - 130, 14, 112, 32);
 
@@ -716,7 +721,7 @@ void VoxEditor::buildSettingsPanel()
         { "shuffle", "Mixes up the slice order. GENERATE gives a new order each time." },
         { "stretch", "Fit to Length fills the LENGTH exactly. Runs before Chop." },
         { "halfdbl", "Half doubles the length. Double/Triple/Quad repeat the pattern 2/3/4x." },
-        { "telephone", "Phone or radio speaker: thin, small and lo-fi." },
+        { "telephone", "Phone, radio or PA speaker. Airline PA / Terminal can add the chime." },
         { "tailout", "Echo or reverb ringing out after the vocal." },
         { "freezeriser", "Highlight a section on the SOURCE waveform, then build a riser from it." },
         { "leadout", "Swell/roll out of the last sound. The file ends on a bar line." },
@@ -949,4 +954,39 @@ void VoxEditor::timerCallback()
         previewBtn.setToggleState (prev, juce::dontSendNotification);
     }
     if (! statusIsError && statusTime != 0 && juce::Time::getMillisecondCounter() - statusTime > 8000) { status.setText ({}, juce::dontSendNotification); statusTime = 0; }
+}
+
+void VoxEditor::showScale (float s)
+{
+    const juce::ScopedValueSetter<bool> sv (updatingUi, true);
+    const int pct = juce::roundToInt (s * 100.0f);
+    if (pct % 10 == 0 && pct >= 60 && pct <= 100) sizeBox.setSelectedId (pct, juce::dontSendNotification);
+    else sizeBox.setText ("SIZE " + juce::String (pct) + "%", juce::dontSendNotification);
+}
+
+// ================================================================== window wrapper (scaling)
+VoxEditorWrapper::VoxEditorWrapper (VoxProcessor& p) : AudioProcessorEditor (p), proc (p), content (p)
+{
+    const float initial = proc.getUiScale();   // read first: setting the limits below briefly resizes the window
+    addAndMakeVisible (content);
+    content.onScaleRequest = [this] (float s) { setScale (s); };
+    setResizable (true, true);
+    setResizeLimits (VoxEditor::designW * 50 / 100, VoxEditor::designH * 50 / 100, VoxEditor::designW * 120 / 100, VoxEditor::designH * 120 / 100);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) VoxEditor::designW / VoxEditor::designH);
+    ready = true;
+    setScale (initial);
+}
+
+void VoxEditorWrapper::setScale (float s)
+{
+    s = juce::jlimit (0.5f, 1.2f, s);
+    setSize (juce::roundToInt (VoxEditor::designW * s), juce::roundToInt (VoxEditor::designH * s));
+}
+
+void VoxEditorWrapper::resized()
+{
+    const float s = (float) getWidth() / (float) VoxEditor::designW;
+    content.setTransform (juce::AffineTransform::scale (s));
+    if (ready) proc.setUiScale (s);
+    content.showScale (s);
 }

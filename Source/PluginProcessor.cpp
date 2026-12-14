@@ -487,6 +487,7 @@ void VoxProcessor::getStateInformation (juce::MemoryBlock& dest)
     st.setProperty ("seed", (int) seed, nullptr);
     st.setProperty ("hasResult", wantResult, nullptr);
     st.setProperty ("selStart", selStart, nullptr);
+    st.setProperty ("uiScale", (double) uiScale, nullptr);
     st.setProperty ("selEnd", selEnd, nullptr);
     if (hasSource())
     {
@@ -516,6 +517,7 @@ void VoxProcessor::setStateInformation (const void* data, int size)
     const juce::String name = st.getProperty ("sourceName").toString();
     const uint32_t savedSeed = (uint32_t) (int) st.getProperty ("seed", 1);
     const double savedSelS = (double) st.getProperty ("selStart", -1.0), savedSelE = (double) st.getProperty ("selEnd", -1.0);
+    uiScale = juce::jlimit (0.5f, 1.2f, (float) (double) st.getProperty ("uiScale", 0.8));
 
     juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this, s, hadResult, wavB64, name, savedSeed, savedSelS, savedSelE] {
         if (safe == nullptr) return;
@@ -548,6 +550,6 @@ void VoxProcessor::setStateInformation (const void* data, int size)
     });
 }
 
-juce::AudioProcessorEditor* VoxProcessor::createEditor() { return new VoxEditor (*this); }
+juce::AudioProcessorEditor* VoxProcessor::createEditor() { return new VoxEditorWrapper (*this); }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new VoxProcessor(); }

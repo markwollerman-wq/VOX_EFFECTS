@@ -74,7 +74,8 @@ private:
     bool started = false;
 };
 
-class VoxEditor : public juce::AudioProcessorEditor,
+// The whole interface, laid out at 1000 x 972. VoxEditorWrapper (below) scales it to fit the screen.
+class VoxEditor : public juce::Component,
                   public juce::FileDragAndDropTarget,
                   public juce::DragAndDropContainer,
                   private juce::ChangeListener,
@@ -94,6 +95,9 @@ public:
 
     void selectEffect (int index);   // public for the screenshot tool
     void refreshAll();
+    std::function<void (float)> onScaleRequest;   // the size menu asks the window to resize
+    void showScale (float s);
+    static constexpr int designW = 1000, designH = 972;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -111,7 +115,7 @@ private:
     VoxLookAndFeel lnf;
 
     juce::Label bpmLabel, sourceInfo, summary, status, settingsTitle;
-    juce::ComboBox recipes;
+    juce::ComboBox recipes, sizeBox;
     juce::TextButton saveRecipeBtn { "SAVE RECIPE" }, browseBtn { "BROWSE" };
     juce::OwnedArray<juce::TextButton> lengthBtns;
     WaveView sourceView, resultView;
@@ -142,4 +146,20 @@ private:
     juce::uint32 statusTime = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoxEditor)
+};
+
+// The plugin window: holds the interface and scales it (size menu 60-100%, or drag the corner).
+class VoxEditorWrapper : public juce::AudioProcessorEditor
+{
+public:
+    explicit VoxEditorWrapper (VoxProcessor& p);
+    void resized() override;
+    void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (0xff060607)); }
+    VoxEditor& getContent() { return content; }
+    void setScale (float s);
+private:
+    VoxProcessor& proc;
+    VoxEditor content;
+    bool ready = false;
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoxEditorWrapper)
 };

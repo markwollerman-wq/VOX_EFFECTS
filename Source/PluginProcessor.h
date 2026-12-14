@@ -47,6 +47,8 @@ public:
     const vox::Audio& getSourceAudio() const { static const vox::Audio empty; return source ? *source : empty; }
     juce::String getSourceName() const { return sourceName; }
     double getRenderSampleRate() const { return renderSr; }
+    float getUiScale() const { return uiScale; }
+    void setUiScale (float s) { uiScale = s; }
     double getSourceSeconds() const { return sourceOrig.getNumSamples() / sourceOrigSr; }
 
     // ---- highlight on the source (for Freeze Riser). Seconds into the source; saved with the set, not in recipes.
@@ -103,6 +105,7 @@ private:
     double renderSr = 44100.0;
     uint32_t seed = 1;
     double selStart = -1.0, selEnd = -1.0;
+    float uiScale = 0.8f;   // window size (80% fits a laptop screen); saved with the set
     bool wantResult = false;
 
     std::shared_ptr<const vox::RenderResult> result;   // message thread
