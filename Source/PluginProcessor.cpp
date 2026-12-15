@@ -46,12 +46,40 @@ vox::Settings VoxProcessor::currentSettings() const
     vox::Settings s = vox::Settings::defaults();
     for (auto& kv : s.v)
         kv.second = (double) settings.getProperty (idFor (kv.first), kv.second);
+    if (trimInSec >= 0.0) s.set ("trim.in", trimInSec);     // hand-placed trim markers (not in recipes either)
+    if (trimOutSec >= 0.0) s.set ("trim.out", trimOutSec);
     if (hasSelection())   // the highlight travels with the render, but isn't part of the settings tree (so not in recipes)
     {
         s.set ("sel.start", selStart);
         s.set ("sel.end", selEnd);
     }
     return s;
+}
+
+void VoxProcessor::setTrimPoint (bool out, double sec)
+{
+    (out ? trimOutSec : trimInSec) = juce::jlimit (0.0, getSourceSeconds(), sec);
+    if (wantResult) dirtyTicks = 2;
+    sendChangeMessage();
+}
+
+void VoxProcessor::setTrimAuto (bool out)
+{
+    (out ? trimOutSec : trimInSec) = -1.0;
+    if (wantResult) dirtyTicks = 2;
+    sendChangeMessage();
+}
+
+void VoxProcessor::seekPreview (double frac)
+{
+    if (! hasResult()) return;
+    previewingSource = false;
+    const int len = result->audio.size();
+    xfadeLeft = 0;
+    playPos = juce::jlimit (0, std::max (0, len - 1), (int) std::round (frac * len));
+    jumpFade = 256;
+    previewing = true;
+    sendChangeMessage();
 }
 
 void VoxProcessor::updateSourceRange()
@@ -157,6 +185,7 @@ bool VoxProcessor::loadFile (const juce::File& f, juce::String& error)
     sourceOrigSr = r->sampleRate;
     sourceName = f.getFileNameWithoutExtension();
     selStart = selEnd = -1.0;   // a new vocal starts with no highlight
+    trimInSec = trimOutSec = -1.0;   // and automatic trim
     resampleSource();
     generate (true);
     return true;
@@ -335,13 +364,16 @@ void VoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         }
         // a new render swaps in at the same spot with a short crossfade from the old one
         const float f = (xf > 0 && old != nullptr) ? (float) xf / (float) xfLen : 0.0f;
+        const int jf = jumpFade.load();
+        const float jg = jf > 0 ? 1.0f - (float) jf / 256.0f : 1.0f;
+        if (jf > 0) jumpFade = jf - 1;
         for (int c = 0; c < chans; ++c)
         {
             const int ch = std::min (c, 1);
             float v = r->audio.ch[ch][(size_t) p];
             if (f > 0.0f)
                 v = v * (1.0f - f) + (p < old->audio.size() ? old->audio.ch[ch][(size_t) p] : 0.0f) * f;
-            buffer.addSample (c, i, v);
+            buffer.addSample (c, i, v * jg);
         }
         if (xf > 0) --xf;
         ++p;
@@ -488,6 +520,8 @@ void VoxProcessor::getStateInformation (juce::MemoryBlock& dest)
     st.setProperty ("hasResult", wantResult, nullptr);
     st.setProperty ("selStart", selStart, nullptr);
     st.setProperty ("uiScale", (double) uiScale, nullptr);
+    st.setProperty ("trimIn", trimInSec, nullptr);
+    st.setProperty ("trimOut", trimOutSec, nullptr);
     st.setProperty ("selEnd", selEnd, nullptr);
     if (hasSource())
     {
@@ -518,8 +552,9 @@ void VoxProcessor::setStateInformation (const void* data, int size)
     const uint32_t savedSeed = (uint32_t) (int) st.getProperty ("seed", 1);
     const double savedSelS = (double) st.getProperty ("selStart", -1.0), savedSelE = (double) st.getProperty ("selEnd", -1.0);
     uiScale = juce::jlimit (0.5f, 1.2f, (float) (double) st.getProperty ("uiScale", 0.8));
+    const double savedTi = (double) st.getProperty ("trimIn", -1.0), savedTo = (double) st.getProperty ("trimOut", -1.0);
 
-    juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this, s, hadResult, wavB64, name, savedSeed, savedSelS, savedSelE] {
+    juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this, s, hadResult, wavB64, name, savedSeed, savedSelS, savedSelE, savedTi, savedTo] {
         if (safe == nullptr) return;
         wantResult = false;
         applySettings (s);
@@ -544,6 +579,8 @@ void VoxProcessor::setStateInformation (const void* data, int size)
         }
         selStart = savedSelS;
         selEnd = savedSelE;
+        trimInSec = savedTi;
+        trimOutSec = savedTo;
         dirtyTicks = -1;
         if (hadResult && hasSource()) generate (false);
         else sendChangeMessage();

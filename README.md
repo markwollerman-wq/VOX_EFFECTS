@@ -1,4 +1,4 @@
-# VOX Effects (WOLLER): v1.6.3
+# VOX Effects (WOLLER): v1.6.4
 
 Drop in a vocal, set its key, switch on any mix of 24 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
@@ -15,7 +15,7 @@ Drop in a vocal, set its key, switch on any mix of 24 effects, press **Generate*
 4. Optional: set the **KEY** (next to GENERATE) to shift the whole vocal −12 to +12 semitones. **NATURAL VOICE** (on by default) keeps the singer's character so it doesn't go chipmunk or monster. **NOTE** shows the main note the plugin hears and where it lands after the shift, for example `E3 -> G3`. On a single word that's a guide, not a guarantee.
 5. **Click the light** on an effect to switch it on. **Click its name** to show its settings. Effects stack, and any mix works.
 6. Press **GENERATE**. After that, the result updates by itself whenever you change something. It renders in the background, so the window never freezes, and the result box shows RENDERING... while it works. Press GENERATE again for a new variation (a new Shuffle order and new Stutter hits).
-7. **PREVIEW** plays the result once. Switch on **LOOP** and it plays round and round; every change you make swaps in at the same spot with a tiny crossfade, so you hear edits live without pressing play again. Playback goes through the track. **SAVE** writes a WAV to your User Library. Drag **DRAG TO ABLETON** (or the result waveform) onto a track.
+7. **PREVIEW** plays the result once. **Click anywhere on the RESULT** to jump straight to that spot (it starts playing if it was stopped); with LOOP on it plays to the end, then loops from the start as usual. Click-and-drag still drags the file out. Switch on **LOOP** and it plays round and round; every change you make swaps in at the same spot with a tiny crossfade, so you hear edits live without pressing play again. Playback goes through the track. **SAVE** writes a WAV to your User Library. Drag **DRAG TO ABLETON** (or the result waveform) onto a track.
 
 The plugin reads Ableton's tempo, so chops and the Lead In always fit your project. If you change the tempo, the result re-renders.
 
@@ -63,6 +63,8 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 
 **Lead In, Pre Stutter and bar lines:** the space in front of the vocal is always padded to whole bars, so the vocal hits exactly on a bar line. The white **VOCAL** line on the result shows where, and the file name says it too, for example `hello_VOX_shatter-leadin_vocal-at-bar3.wav`. In Ableton, drop the clip that many bars before where the vocal should land.
 
+**Trim IN / OUT markers:** with Trim on, the source shows an **IN** and an **OUT** marker (flags along the bottom edge). Trim places them automatically, exactly as before (grey). **Drag** either one to set your own point; it turns white and stays where you put it. **Double-click** a marker to remove the trim on that side (it jumps to the edge of the sample, so nothing is cut there). **Option-click** a marker to make it automatic again. Loading a new vocal resets both to automatic. The markers are saved with your set, not in recipes.
+
 **Start Sensitivity** goes from −70 dB to −3 dB, measured against the loudest part of the vocal. A number closer to 0 cuts more: around −45 dB removes only silence, around −20 dB removes quiet room noise, and −12 dB to −3 dB removes loud breaths or noise in front of the vocal. At those high settings, soft starts like "h" or "s" can get cut too, so watch the greyed-out area on the source waveform while you turn it. The knob only affects the start. The End trim uses its own gentle setting that removes true silence only, so the fading tail of the last word is always kept.
 
 **OTT** (next to KEY) is "over the top" three-band upward and downward compression: it squashes the loud parts and pulls up quiet details, reverb tails and echoes, for a dense, bright, in-your-face sound. It runs last, after every effect. **Depth** (default 100%) blends it with the uncompressed sound; 20–50% is a common subtler setting.
@@ -109,6 +111,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.6.4:** Click anywhere on the RESULT to jump playback there. Trim IN / OUT markers on the source: drag to set your own points, double-click to remove the trim on that side, Option-click for automatic.
 - **v1.6.3:** New Telephone types Airline PA and Airport Terminal, and a Chime option (Off / Before / Before + After) with the two-tone "ding-dong".
 - **v1.6.2:** Fix: the window was too tall for laptop screens (PREVIEW, LOOP, SAVE and DRAG went off screen). The interface now scales: opens at 80%, SIZE menu 60–100%, resizable corner, size saved with the set.
 - **v1.6.1:** Freeze Riser: Include Phrase (the phrase plays first, then the full-length build; LENGTH no longer applies), 32-bar option, new Smooth mode (repeats shrink and speed up gradually, freeze fades in, continuous pitch glide) and Blend knob. New PLAY SOURCE button (dry, plays the highlight, loops with LOOP). Settings panel shows two rows when an effect has many controls.

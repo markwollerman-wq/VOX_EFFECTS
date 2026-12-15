@@ -51,6 +51,14 @@ public:
     void setUiScale (float s) { uiScale = s; }
     double getSourceSeconds() const { return sourceOrig.getNumSamples() / sourceOrigSr; }
 
+    // ---- Trim IN / OUT markers dragged by hand (seconds into the source, -1 = automatic). Saved with the set, not in recipes.
+    void setTrimPoint (bool out, double sec);
+    void setTrimAuto (bool out);
+    bool isTrimManual (bool out) const { return (out ? trimOutSec : trimInSec) >= 0.0; }
+
+    // ---- jump the RESULT playback to a spot (starts playing if stopped)
+    void seekPreview (double frac);
+
     // ---- highlight on the source (for Freeze Riser). Seconds into the source; saved with the set, not in recipes.
     void setSelection (double startSec, double endSec);
     void clearSelection();
@@ -105,6 +113,7 @@ private:
     double renderSr = 44100.0;
     uint32_t seed = 1;
     double selStart = -1.0, selEnd = -1.0;
+    double trimInSec = -1.0, trimOutSec = -1.0;
     float uiScale = 0.8f;   // window size (80% fits a laptop screen); saved with the set
     bool wantResult = false;
 
@@ -114,6 +123,7 @@ private:
     std::atomic<bool> previewing { false }, looping { false };
     std::shared_ptr<const vox::RenderResult> playingOld;   // the version being crossfaded out
     std::atomic<int> xfadeLeft { 0 };
+    std::atomic<int> jumpFade { 0 };   // short fade-in after a jump, so it doesn't click
     std::atomic<bool> previewingSource { false };
     std::atomic<int> srcPos { 0 }, srcA { 0 }, srcB { 0 };
     std::shared_ptr<const vox::Audio> playingSource;   // swapped under playLock

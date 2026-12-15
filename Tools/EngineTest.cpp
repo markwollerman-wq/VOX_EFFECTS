@@ -359,6 +359,28 @@ int main()
             auto rc3 = render (src, sr, bpm, tc, 1);
             CHECK (sane (rc3) && std::abs (std::fmod ((double) rc3.vocalStart, bar)) < 1.0, "chime + lead in + pre stutter + terminal: on the bar line");
         }
+
+        // ---------- v1.6.4: hand-placed trim markers ----------
+        {
+            Settings t = Settings::defaults();
+            auto ra2 = render (src, sr, bpm, t, 1);
+            t.set ("trim.out", 0.5);   // cut right after "he"
+            auto ro2 = render (src, sr, bpm, t, 1);
+            CHECK (ro2.trimStart == ra2.trimStart && std::abs (ro2.trimEnd - (int) std::round (0.5 * sr)) <= 1, "trim OUT by hand (%d), IN stays automatic", ro2.trimEnd);
+            t.set ("trim.in", 0.30);
+            auto rio = render (src, sr, bpm, t, 1);
+            CHECK (std::abs (rio.trimStart - (int) std::round (0.30 * sr)) <= 1, "trim IN by hand");
+            t.set ("trim.out", (double) src.size() / sr);   // "removed": marker at the very end
+            t.v.erase ("trim.in");
+            auto rrm = render (src, sr, bpm, t, 1);
+            CHECK (rrm.trimEnd == src.size(), "removed OUT trim keeps the whole tail (%d of %d)", rrm.trimEnd, src.size());
+            t.set ("trim.in", 0.6); t.set ("trim.out", 0.55);   // crossed markers: still at least 20 ms
+            auto rx = render (src, sr, bpm, t, 1);
+            CHECK (sane (rx) && rx.trimEnd - rx.trimStart >= (int) (sr * 0.02) - 1, "crossed markers stay sane");
+            Settings off = Settings::defaults();
+            off.set ("trim.on", 0); off.set ("trim.out", 0.5);
+            CHECK (render (src, sr, bpm, off, 1).trimEnd == src.size(), "markers do nothing with Trim off");
+        }
         // ---------- v1.5: Lead Out ----------
         for (int st = 0; st < 3; ++st)
             for (int ll = 0; ll < 3; ++ll)

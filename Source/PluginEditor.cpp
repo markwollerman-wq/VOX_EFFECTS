@@ -177,6 +177,22 @@ void WaveView::paint (juce::Graphics& g)
         const float x0 = wr.getX() + wr.getWidth() * (float) shadeStart / n, x1 = wr.getX() + wr.getWidth() * (float) shadeEnd / n;
         g.fillRect (juce::Rectangle<float> (wr.getX(), wr.getY(), x0 - wr.getX(), wr.getHeight()));
         g.fillRect (juce::Rectangle<float> (x1, wr.getY(), wr.getRight() - x1, wr.getHeight()));
+        if (trimMarkers)
+        {
+            for (int side = 0; side < 2; ++side)
+            {
+                const float x = side == 0 ? x0 : x1;
+                const bool manual = side == 0 ? trimManualIn : trimManualOut;
+                const auto col = manual ? juce::Colours::white : textDim;
+                g.setColour (col.withAlpha (0.9f));
+                g.fillRect (x - 0.75f, r.getY() + 3, 1.5f, r.getHeight() - 6);
+                const juce::Rectangle<float> flag = side == 0 ? juce::Rectangle<float> (x, r.getBottom() - 17, 26, 14) : juce::Rectangle<float> (x - 30, r.getBottom() - 17, 30, 14);
+                g.fillRoundedRectangle (flag, 3.0f);
+                g.setColour (bg);
+                g.setFont (boldFont (9.5f));
+                g.drawText (side == 0 ? "IN" : "OUT", flag.toNearestInt(), juce::Justification::centred);
+            }
+        }
     }
     if (markerSample > 0)
     {
@@ -206,7 +222,7 @@ void WaveView::paint (juce::Graphics& g)
     {
         g.setFont (boldFont (11.0f));
         g.setColour (textDim);
-        g.drawText (hint, r.reduced (10, 4).toNearestInt(), juce::Justification::bottomRight);
+        g.drawText (hint, r.reduced (10, 4).toNearestInt(), juce::Justification::topRight);
     }
     if (playhead >= 0.0)
     {
@@ -216,10 +232,32 @@ void WaveView::paint (juce::Graphics& g)
 }
 
 // ================================================================== EffectTile
+int WaveView::trimHit (juce::Point<float> p) const
+{
+    if (! trimMarkers || shadeStart < 0 || audio == nullptr || audio->size() == 0) return -1;
+    if (p.y < (float) getHeight() - 26.0f) return -1;   // handles live along the bottom edge
+    const auto wr = waveArea();
+    const float xIn = wr.getX() + wr.getWidth() * (float) shadeStart / audio->size();
+    const float xOut = wr.getX() + wr.getWidth() * (float) shadeEnd / audio->size();
+    const float dIn = std::min (std::abs (p.x - xIn), std::abs (p.x - (xIn + 13.0f)));
+    const float dOut = std::min (std::abs (p.x - xOut), std::abs (p.x - (xOut - 15.0f)));
+    if (dIn < 14.0f && dIn <= dOut) return 0;
+    if (dOut < 16.0f) return 1;
+    return -1;
+}
+
 void WaveView::mouseDown (const juce::MouseEvent& e)
 {
     dragMode = 0;
-    if (! selectable || audio == nullptr || audio->size() == 0) return;
+    if (audio == nullptr || audio->size() == 0) return;
+    const int th = trimHit (e.position);
+    if (th >= 0)
+    {
+        if (e.mods.isAltDown()) { if (onTrimAuto) onTrimAuto (th == 1); return; }   // Option-click: back to automatic
+        dragMode = th == 0 ? 4 : 5;
+        return;
+    }
+    if (! selectable) return;
     const auto wr = waveArea();
     auto xOf = [&] (double f) { return wr.getX() + wr.getWidth() * (float) f; };
     const float x = e.position.x;
@@ -232,6 +270,15 @@ void WaveView::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragMode == 0) { if (onDrag) onDrag (e); return; }
     const double f = fracAt (e.position.x);
+    if (dragMode == 4 || dragMode == 5)
+    {
+        const int n = audio->size(), gap = std::max (16, n / 100);
+        const int smp = juce::roundToInt (f * n);
+        if (dragMode == 4) shadeStart = juce::jlimit (0, shadeEnd - gap, smp);
+        else shadeEnd = juce::jlimit (shadeStart + gap, n, smp);
+        repaint();
+        return;
+    }
     if (dragMode == 1) selA = std::min (f, selB - 0.002);
     else if (dragMode == 2) selB = std::max (f, selA + 0.002);
     else
@@ -245,13 +292,26 @@ void WaveView::mouseDrag (const juce::MouseEvent& e)
 
 void WaveView::mouseUp (const juce::MouseEvent& e)
 {
+    if ((dragMode == 4 || dragMode == 5) && e.getDistanceFromDragStart() >= 2 && onTrimMoved && audio != nullptr)
+    {
+        onTrimMoved (dragMode == 5, (double) (dragMode == 5 ? shadeEnd : shadeStart) / audio->size());
+        dragMode = 0;
+        return;
+    }
+    if (dragMode == 0 && ! selectable && onClickAt && e.getDistanceFromDragStart() < 4 && audio != nullptr && audio->size() > 0)
+    {
+        onClickAt (fracAt (e.position.x));   // result: click to jump
+        return;
+    }
     const bool moved = dragMode == 1 || dragMode == 2 || (dragMode == 3 && e.getDistanceFromDragStart() >= 3);
     if (moved && selA >= 0.0 && selB > selA && onSelectionChanged) onSelectionChanged (selA, selB);
     dragMode = 0;
 }
 
-void WaveView::mouseDoubleClick (const juce::MouseEvent&)
+void WaveView::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    const int th = trimHit (e.position);
+    if (th >= 0) { if (onTrimRemoved) onTrimRemoved (th == 1); return; }   // double-click a marker: no trim on that side
     if (! selectable || selA < 0.0) return;
     selA = selB = -1.0;
     repaint();
@@ -367,6 +427,19 @@ VoxEditor::VoxEditor (VoxProcessor& p) : proc (p)
         setStatus ("Highlighted " + juce::String ((b - a) * dur, 2) + " s for FREEZE RISER. Double-click to clear.");
     };
     sourceView.onSelectionCleared = [this] { proc.clearSelection(); setStatus ("Highlight cleared: FREEZE RISER uses the whole vocal."); };
+    sourceView.onTrimMoved = [this] (bool out, double f) {
+        const double sec = f * proc.getSourceSeconds();
+        proc.setTrimPoint (out, sec);
+        setStatus (juce::String (out ? "Trim OUT" : "Trim IN") + " set at " + juce::String (sec, 2) + " s. Double-click it to remove the trim, Option-click for automatic.");
+    };
+    sourceView.onTrimRemoved = [this] (bool out) {
+        proc.setTrimPoint (out, out ? proc.getSourceSeconds() : 0.0);
+        setStatus (out ? "No trim at the end: the whole tail is kept. Option-click OUT for automatic." : "No trim at the start. Option-click IN for automatic.");
+    };
+    sourceView.onTrimAuto = [this] (bool out) {
+        proc.setTrimAuto (out);
+        setStatus (juce::String (out ? "Trim OUT" : "Trim IN") + " is automatic again.");
+    };
     addAndMakeVisible (sourceView);
     browseBtn.onClick = [this] {
         chooser = std::make_unique<juce::FileChooser> ("Choose a vocal", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
@@ -463,6 +536,7 @@ VoxEditor::VoxEditor (VoxProcessor& p) : proc (p)
     resultView.title = "RESULT";
     resultView.emptyText = "Your generated vocal shows up here";
     resultView.showBars = true;
+    resultView.onClickAt = [this] (double f) { proc.seekPreview (f); };
     addAndMakeVisible (resultView);
 
     previewBtn.setClickingTogglesState (false);
@@ -716,7 +790,7 @@ void VoxEditor::buildSettingsPanel()
     }
     // a short hint for the selected effect
     static const std::map<std::string, juce::String> hints = {
-        { "trim", "Start Sensitivity sets the start cut. The end only removes true silence." },
+        { "trim", "Drag the IN / OUT markers on the source to set your own points." },
         { "chop", "Equal time slices, each repeated to fill the LENGTH." },
         { "shuffle", "Mixes up the slice order. GENERATE gives a new order each time." },
         { "stretch", "Fit to Length fills the LENGTH exactly. Runs before Chop." },
@@ -819,6 +893,9 @@ void VoxEditor::refreshAll()
         const bool trimShown = proc.getSetting ("trim.on") > 0.5 || proc.getSetting ("leadin.on") > 0.5;
         sourceView.shadeStart = trimShown ? res->trimStart : -1;
         sourceView.shadeEnd = trimShown ? res->trimEnd : -1;
+        sourceView.trimMarkers = proc.getSetting ("trim.on") > 0.5;
+        sourceView.trimManualIn = proc.isTrimManual (false);
+        sourceView.trimManualOut = proc.isTrimManual (true);
         const double spb = res->sampleRate * 60.0 / res->bpm;
         const double beats = (res->trimEnd - res->trimStart) / spb;
         sourceInfo.setText (proc.getSourceName() + "   |   " + juce::String (beats, 2) + " beats after trim ("

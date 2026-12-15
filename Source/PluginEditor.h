@@ -39,6 +39,13 @@ public:
     juce::String hint;   // small text bottom-right
     std::function<void (double, double)> onSelectionChanged;
     std::function<void()> onSelectionCleared;
+    // Trim IN / OUT markers (source view): drawn at shadeStart / shadeEnd, handles along the bottom edge
+    bool trimMarkers = false, trimManualIn = false, trimManualOut = false;
+    std::function<void (bool out, double frac)> onTrimMoved;
+    std::function<void (bool out)> onTrimRemoved, onTrimAuto;
+    // result view: a click (no drag) jumps the playback there
+    std::function<void (double frac)> onClickAt;
+    int trimHit (juce::Point<float> p) const;   // -1 none, 0 IN, 1 OUT
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;

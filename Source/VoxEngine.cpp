@@ -670,6 +670,17 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         int dummyEnd;
         findTrim (source, sr, -45.0, true, false, ts, dummyEnd);
     }
+    if (s.on ("trim"))   // trim markers dragged by hand (seconds into the source) override the automatic points
+    {
+        const auto mi = s.v.find ("trim.in"), mo = s.v.find ("trim.out");
+        if (mi != s.v.end() && mi->second >= 0.0) ts = std::clamp ((int) std::round (mi->second * sr), 0, source.size());
+        if (mo != s.v.end() && mo->second >= 0.0) te = std::clamp ((int) std::round (mo->second * sr), 0, source.size());
+        if (te - ts < (int) (sr * 0.02))   // keep at least 20 ms
+        {
+            if (mo != s.v.end() && mo->second >= 0.0) ts = std::max (0, te - (int) (sr * 0.02));
+            te = std::min (source.size(), std::max (te, ts + (int) (sr * 0.02)));
+        }
+    }
     R.trimStart = ts;
     R.trimEnd = te;
     Audio a;

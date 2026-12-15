@@ -378,6 +378,66 @@ int main (int argc, char** argv)
         settle (p);
     }
 
+    std::cout << "v1.6.4: click to jump, trim markers" << std::endl;
+    {
+        p.resetAll();
+        p.setSetting ("trim.on", 1);
+        p.setSetting ("chop.on", 1);
+        p.setSetting ("length", 3);   // 2 bars
+        settle (p);
+        const int len = p.getResult()->audio.size();
+        // click at 75% while stopped: starts playing from exactly there
+        p.setLooping (true);
+        p.seekPreview (0.75);
+        check (p.isPreviewing() && std::abs (p.getPlayPosition() - (int) std::round (0.75 * len)) <= 1, "click to jump starts playback at the clicked spot");
+        juce::AudioBuffer<float> b4 (2, 512);
+        int played = 0;
+        const int toEnd = len - p.getPlayPosition();
+        while (played < toEnd + 1024) { b4.clear(); p.processBlock (b4, midi); played += 512; }
+        check (p.isPreviewing() && p.getPlayPosition() < 2048, "after the jump it loops back to the start (pos " + juce::String (p.getPlayPosition()) + ")");
+        // first samples after a jump fade in (no click)
+        p.seekPreview (0.5);
+        b4.clear(); p.processBlock (b4, midi);
+        const int at = (int) std::round (0.5 * len);
+        check (std::abs (b4.getSample (0, 0)) <= std::abs (p.getResult()->audio.ch[0][(size_t) at]) * 0.01f + 1e-6f, "jump fades in");
+        p.setPreviewing (false);
+        p.setLooping (false);
+
+        // trim markers
+        const int autoEnd = p.getResult()->trimEnd;
+        p.setTrimPoint (true, 0.5);
+        settle (p);
+        check (p.isTrimManual (true) && ! p.isTrimManual (false) && std::abs (p.getResult()->trimEnd - (int) std::round (0.5 * sr)) <= 1, "drag OUT to 0.5 s");
+        p.setTrimPoint (true, p.getSourceSeconds());
+        settle (p);
+        check (p.getResult()->trimEnd == p.getSourceAudio().size(), "double-click OUT: no trim at the end");
+        juce::MemoryBlock st4;
+        p.getStateInformation (st4);
+        VoxProcessor p4;
+        p4.setPlayConfigDetails (2, 2, sr, 512);
+        p4.prepareToPlay (sr, 512);
+        p4.setPlayHead (&ph);
+        buf.clear();
+        p4.processBlock (buf, midi);
+        p4.setStateInformation (st4.getData(), (int) st4.getSize());
+        settle (p4);
+        check (p4.isTrimManual (true) && p4.getResult()->trimEnd == p4.getSourceAudio().size(), "trim markers saved with the set");
+        p.setTrimAuto (true);
+        settle (p);
+        check (! p.isTrimManual (true) && p.getResult()->trimEnd == autoEnd, "Option-click: back to automatic");
+        p.setTrimPoint (false, 0.3);
+        juce::String err4;
+        p.loadFile (hello, err4);
+        settle (p);
+        check (! p.isTrimManual (false) && ! p.isTrimManual (true), "a new vocal starts with automatic trim");
+        p.setTrimPoint (true, 0.55);
+        settle (p);
+        snapshot (p, fx ("trim"), outDir.getChildFile ("screenshot_trimmarkers.png"));
+        p.setTrimAuto (true);
+        p.resetAll();
+        settle (p);
+    }
+
     std::cout << "Screenshots" << std::endl;
     p.loadRecipe ("Crystal Riser");
     p.setSetting ("key", 3);
