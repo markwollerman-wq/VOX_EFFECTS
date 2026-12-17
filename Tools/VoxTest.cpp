@@ -51,6 +51,43 @@ static int fx (const std::string& id)
     return 0;
 }
 
+
+static juce::File makeMelodyWav (const juce::File& dir, double sr)   // an E minor line, sung-ish
+{
+    const std::vector<std::pair<int, double>> line = { { 52, 0.5 }, { 55, 0.25 }, { 57, 0.25 }, { 59, 0.5 }, { 62, 0.25 }, { 59, 0.25 }, { 55, 0.25 }, { 57, 0.25 }, { 52, 0.75 }, { 54, 0.25 }, { 55, 0.25 }, { 52, 0.5 } };
+    int total = (int) (sr * 0.3);
+    for (auto& nl : line) total += (int) (nl.second * sr);
+    juce::AudioBuffer<float> b (1, total);
+    b.clear();
+    int pos = (int) (sr * 0.1);
+    for (auto& nl : line)
+    {
+        const double f0 = 440.0 * std::pow (2.0, (nl.first - 69) / 12.0);
+        const int len = (int) (nl.second * sr), gap = (int) (sr * 0.02);
+        double ph = 0;
+        for (int i = 0; i < len - gap; ++i)
+        {
+            ph += f0 / sr;
+            double x = 0;
+            for (int h = 1; h * f0 < 5000.0; ++h)
+            {
+                const double fh = h * f0;
+                const double fm = std::exp (-std::pow ((fh - 600.0) / 300.0, 2)) + 0.6 * std::exp (-std::pow ((fh - 1100.0) / 350.0, 2));
+                x += fm * std::sin (2 * juce::MathConstants<double>::pi * h * ph) / std::sqrt ((double) h);
+            }
+            const double env = std::min (1.0, std::min (i, len - gap - i) / (sr * 0.01));
+            b.setSample (0, pos + i, (float) (x * env * 0.25));
+        }
+        pos += len;
+    }
+    auto f = dir.getChildFile ("male_line_Em.wav");
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (f.createOutputStream().release(), sr, 1, 24, {}, 0));
+    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    return f;
+}
+
 static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 static void settle (VoxProcessor& p) { pump (300); for (int i = 0; i < 2000 && p.isRendering(); ++i) pump (20); pump (50); }
 
@@ -434,6 +471,51 @@ int main (int argc, char** argv)
         settle (p);
         snapshot (p, fx ("trim"), outDir.getChildFile ("screenshot_trimmarkers.png"));
         p.setTrimAuto (true);
+        p.resetAll();
+        settle (p);
+    }
+
+    std::cout << "v1.6.5: key detection, NEW KEY, Formant voice types" << std::endl;
+    {
+        auto mel = makeMelodyWav (outDir, sr);
+        juce::String e5;
+        p.resetAll();
+        p.setSetting ("trim.on", 1);
+        check (p.loadFile (mel, e5), "load E minor line");
+        settle (p);
+        const auto& dk = p.getDetectedKey();
+        check (dk.tonic == 4 && dk.mode == 1 && dk.status >= 2, "detected key: " + juce::String (vox::keyName (dk.tonic, dk.mode)) + (dk.status == 3 ? " (likely)" : " (unclear)"));
+        check (p.getTopShift() == 0 && p.getResult()->keyShift == 0, "NEW KEY untouched: nothing changes");
+        p.setNewKey (12 + 9);   // A minor
+        settle (p);
+        check (p.getTopShift() == 5 && p.getResult()->keyShift == 5, "NEW KEY A minor: +5");
+        check (p.makeFileName().contains ("key+5"), "file name: " + p.makeFileName());
+        p.setOriginalKeyOverride (7);   // say it's really G major (relative of E minor): A minor -> C major, G -> C = +5
+        settle (p);
+        check (p.getTopShift() == 5, "corrected ORIGINAL KEY G major -> A minor (= C major) still +5");
+        p.setOriginalKeyOverride (-1);
+        p.setSetting ("formant.on", 1);
+        p.setSetting ("formant.type", 1);   // Male to Female
+        settle (p);
+        check (p.getResult()->formantOctave == 0 && p.makeFileName().contains ("to-female"), "E3 male + 5 = A3 -> female without an extra octave: " + p.makeFileName());
+        juce::MemoryBlock st5;
+        p.getStateInformation (st5);
+        VoxProcessor p5;
+        p5.setPlayConfigDetails (2, 2, sr, 512);
+        p5.prepareToPlay (sr, 512);
+        p5.setPlayHead (&ph);
+        buf.clear();
+        p5.processBlock (buf, midi);
+        p5.setStateInformation (st5.getData(), (int) st5.getSize());
+        settle (p5);
+        check (p5.getNewKey() == 21 && p5.getTopShift() == 5 && p5.getResult()->keyShift == 5, "NEW KEY saved with the set");
+        snapshot (p, fx ("formant"), outDir.getChildFile ("screenshot_key_gender.png"));
+        check (p.saveRecipe ("Gender Test"), "recipe");
+        auto rx = juce::XmlDocument::parse (VoxProcessor::woller().getChildFile ("Recipes").getChildFile ("Gender Test.voxrecipe"));
+        check (rx != nullptr && ! rx->toString().contains ("newKey") && rx->toString().contains ("formant_type"), "recipe keeps the voice type, not the song key");
+        p.loadFile (hello, e5);
+        settle (p);
+        check (p.getNewKey() == -1 && p.getOriginalKeyOverride() == -1, "a new vocal starts with its own key");
         p.resetAll();
         settle (p);
     }

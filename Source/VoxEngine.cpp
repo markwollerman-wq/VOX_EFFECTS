@@ -145,6 +145,23 @@ struct Biquad
         else          { b0 = (1 - cw) / 2; b1 = 1 - cw;    b2 = (1 - cw) / 2; }
         b0 /= a0; b1 /= a0; b2 /= a0; a1 = -2 * cw / a0; a2 = (1 - al) / a0;
     }
+    void setShelf (bool high, double f, double gainDb, double sr)   // low / high shelf EQ
+    {
+        const double A = std::pow (10.0, gainDb / 40.0), w0 = 2.0 * kPi * std::min (f, sr * 0.45) / sr, cw = std::cos (w0), sw = std::sin (w0);
+        const double al = sw / 2.0 * std::sqrt (2.0), sa = 2.0 * std::sqrt (A) * al;
+        double a0;
+        if (! high)
+        {
+            b0 = A * ((A + 1) - (A - 1) * cw + sa); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sa);
+            a0 = (A + 1) + (A - 1) * cw + sa; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sa;
+        }
+        else
+        {
+            b0 = A * ((A + 1) + (A - 1) * cw + sa); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sa);
+            a0 = (A + 1) - (A - 1) * cw + sa; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sa;
+        }
+        b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;
+    }
     void setPeak (double f, double q, double gainDb, double sr)   // bell EQ boost/cut
     {
         const double A = std::pow (10.0, gainDb / 40.0), w0 = 2.0 * kPi * std::min (f, sr * 0.45) / sr, al = std::sin (w0) / (2.0 * q), cw = std::cos (w0);
@@ -527,7 +544,8 @@ struct OnePole   // simple low-pass, used to darken echoes
 };
 } // namespace
 
-int detectNote (const Audio& in, double srIn)
+// Tracks the pitch through a vocal: one MIDI note (with a loudness weight) per voiced frame.
+static void trackPitch (const Audio& in, double srIn, int maxFrames, std::vector<double>& notes, std::vector<double>& weights)
 {
     // analyse at half rate above 32 kHz: 4x less work, plenty of resolution for voice pitch
     const int dec = srIn > 32000.0 ? 2 : 1;
@@ -543,7 +561,7 @@ int detectNote (const Audio& in, double srIn)
         }
     const int n = a.size();
     const int N = (int) (sr * 0.046), minLag = (int) (sr / 1000.0), maxLag = (int) (sr / 70.0);
-    if (n < N + maxLag) return -1;
+    if (n < N + maxLag) return;
     std::vector<float> m ((size_t) n);
     for (int i = 0; i < n; ++i) m[(size_t) i] = 0.5f * (a.ch[0][(size_t) i] + a.ch[1][(size_t) i]);
     const int hop = N / 2, frames = (n - N - maxLag) / hop + 1;
@@ -556,8 +574,7 @@ int detectNote (const Audio& in, double srIn)
         fr[(size_t) f] = e;
         maxE = std::max (maxE, e);
     }
-    std::vector<double> notes;
-    const int stride = std::max (1, frames / 120);   // analyse at most ~120 frames
+    const int stride = std::max (1, frames / std::max (1, maxFrames));
     std::vector<double> d ((size_t) maxLag + 1);
     for (int f = 0; f < frames; f += stride)
     {
@@ -586,10 +603,75 @@ int detectNote (const Audio& in, double srIn)
         const double y0 = d[(size_t) best - 1], y1 = d[(size_t) best], y2 = d[(size_t) best + 1], den = y0 - 2 * y1 + y2;
         if (std::abs (den) > 1e-12) t += 0.5 * (y0 - y2) / den;
         notes.push_back (69.0 + 12.0 * std::log2 ((sr / t) / 440.0));
+        weights.push_back (std::sqrt (fr[(size_t) f]));
     }
+}
+
+int detectNote (const Audio& in, double srIn)
+{
+    std::vector<double> notes, w;
+    trackPitch (in, srIn, 120, notes, w);
     if (notes.size() < 3) return -1;
     std::nth_element (notes.begin(), notes.begin() + (long) notes.size() / 2, notes.end());
     return (int) std::lround (notes[notes.size() / 2]);
+}
+
+KeyInfo detectKey (const Audio& in, double sr)
+{
+    KeyInfo k;
+    std::vector<double> notes, w;
+    trackPitch (in, sr, 400, notes, w);
+    if (notes.size() < 3) return k;
+    // how much time (weighted by loudness) the vocal spends on each of the 12 notes
+    double hist[12] = {}, total = 0.0;
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        const int pc = (((int) std::lround (notes[i])) % 12 + 12) % 12;
+        hist[pc] += w[i];
+        total += w[i];
+    }
+    int distinct = 0, mainPc = 0;
+    for (int pc = 0; pc < 12; ++pc)
+    {
+        if (hist[pc] > 0.05 * total) ++distinct;
+        if (hist[pc] > hist[mainPc]) mainPc = pc;
+    }
+    if (distinct < 3)   // one or two notes: there's a main note, but no way to tell the key
+    {
+        k.tonic = mainPc;
+        k.status = 1;
+        return k;
+    }
+    // compare with the classic major / minor key profiles (Krumhansl-Kessler) in all 12 positions
+    static const double maj[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
+    static const double mnr[12] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
+    auto corr = [&] (const double* prof, int tonic) {
+        double mx = 0, my = 0;
+        for (int i = 0; i < 12; ++i) { mx += hist[i]; my += prof[i]; }
+        mx /= 12; my /= 12;
+        double sxy = 0, sxx = 0, syy = 0;
+        for (int i = 0; i < 12; ++i)
+        {
+            const double x = hist[(i + tonic) % 12] - mx, y = prof[i] - my;
+            sxy += x * y; sxx += x * x; syy += y * y;
+        }
+        return sxy / std::sqrt (sxx * syy + 1e-12);
+    };
+    double best = -2, second = -2;
+    int bi = 0, si = 0;
+    for (int idx = 0; idx < 24; ++idx)
+    {
+        const double r = corr (idx < 12 ? maj : mnr, idx % 12);
+        if (r > best) { second = best; si = bi; best = r; bi = idx; }
+        else if (r > second) { second = r; si = idx; }
+    }
+    k.tonic = bi % 12; k.mode = bi / 12;
+    k.altTonic = si % 12; k.altMode = si / 12;
+    k.confidence = best;
+    // the relative major/minor (same notes) is a common runner-up; it doesn't change the move to a new key
+    const bool relative = (k.mode == 1 && k.altMode == 0 && k.altTonic == (k.tonic + 3) % 12) || (k.mode == 0 && k.altMode == 1 && k.altTonic == (k.tonic + 9) % 12);
+    k.status = (best > 0.6 && (best - second > 0.06 || relative)) ? 3 : 2;
+    return k;
 }
 
 namespace
@@ -694,7 +776,9 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
 
     // ---------------- KEY (global, right after Trim) ----------------
     R.detectedMidi = detectNote (a, sr);
-    const int keySemis = (int) std::lround (std::clamp (s.get ("key"), -12.0, 12.0));
+    const auto topIt = s.v.find ("keyshift.top");   // NEW KEY (source row): set by the plugin, not saved in recipes
+    const int topShift = topIt != s.v.end() ? (int) std::lround (std::clamp (topIt->second, -6.0, 6.0)) : 0;
+    const int keySemis = (int) std::lround (std::clamp (s.get ("key"), -12.0, 12.0)) + topShift;
     R.keyShift = keySemis;
     if (keySemis != 0)
     {
@@ -1232,8 +1316,88 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     // ---------------- 8. FORMANT ----------------
     if (s.on ("formant"))
     {
-        for (auto& c : a.ch) formantShift (c, sr, s.get ("formant.amount"));
-        tags.push_back ("formant");
+        const int ftype = std::clamp (s.geti ("formant.type"), 0, 9);
+        if (ftype == 0)   // Manual: just the Shift knob, as before
+        {
+            for (auto& c : a.ch) formantShift (c, sr, s.get ("formant.amount"));
+            tags.push_back ("formant");
+        }
+        else
+        {
+            static const char* typeTags[10] = { "formant", "to-female", "to-male", "child", "giant", "chipmunk", "whisper", "alien", "elder", "demon" };
+            const double st = s.get ("formant.strength") / 100.0, fine = s.get ("formant.fine");
+            double eIn = 1e-12;
+            for (int c = 0; c < 2; ++c) for (float x : a.ch[c]) eIn += (double) x * x;
+            const int note = detectNote (a, sr);   // where the voice sits right now (after any key change)
+            int oct = 0;
+            double fmt = 0, bright = 0, lowDb = 0, breath = 0, drive = 0, ring = 0, ringHz = 0, wobble = 0, whisper = 0;
+            switch (ftype)
+            {
+                case 1: fmt = 3.5 * st; bright = 4 * st; lowDb = -3 * st; breath = 0.05 * st; oct = (note >= 0 && note < 50) ? 12 : 0; break;   // up an octave only if below ~147 Hz
+                case 2: fmt = -3.5 * st; bright = -2 * st; lowDb = 3 * st; oct = (note > 52) ? -12 : 0; break;                                 // down only if above ~165 Hz
+                case 3: oct = 12; fmt = 5 * st; bright = 3 * st; lowDb = -4 * st; break;
+                case 4: oct = -12; fmt = -5 * st; lowDb = 4 * st; bright = -2 * st; break;
+                case 5: oct = 12; fmt = 12 * st; break;                        // formants ride up with the pitch
+                case 6: whisper = st; bright = 3 * st; break;
+                case 7: fmt = 4 * st; ring = 0.5 * st; ringHz = 180.0; bright = 2 * st; break;
+                case 8: fmt = -1.5 * st; wobble = st; breath = 0.04 * st; bright = -1 * st; break;
+                case 9: oct = -12; fmt = -4 * st; lowDb = 5 * st; drive = st; break;
+                default: break;
+            }
+            if (oct != 0) pitchShift (a, sr, (double) oct);
+            const double fTotal = -oct + fmt + fine;   // undo the octave's character change, then move by the type
+            if (std::abs (fTotal) > 1e-3)
+                for (auto& c : a.ch) formantShift (c, sr, fTotal);
+            if (wobble > 0.0)   // Elder: a slight shaky vibrato and tremolo
+                pitchShiftGlide (a, sr, [&] (int t) { return 0.35 * wobble * std::sin (2.0 * kPi * 5.5 * t / sr); });
+            if (whisper > 0.0)   // Whisper: keep the words (the spectrum), throw away the pitch (random phases)
+            {
+                std::uniform_real_distribution<float> ph (0.0f, (float) (2.0 * kPi));
+                for (auto& c : a.ch)
+                {
+                    auto wet = stftProcess (c, 512, 128, [&] (std::vector<cpx>& X) {
+                        const int N = (int) X.size();
+                        for (int k = 1; k < N / 2; ++k)
+                        {
+                            X[(size_t) k] = std::polar (std::abs (X[(size_t) k]), ph (rng));
+                            X[(size_t) (N - k)] = std::conj (X[(size_t) k]);
+                        }
+                    });
+                    for (size_t i = 0; i < c.size(); ++i) c[i] = (float) (c[i] * (1.0 - whisper) + wet[i] * whisper * 1.4);
+                }
+            }
+            const int n = a.size();
+            std::normal_distribution<float> gauss (0.0f, 1.0f);
+            const float envA = (float) (1.0 - std::exp (-1.0 / (sr * 0.010)));
+            float env = 0.0f;
+            Biquad hsL, hsR, lsL, lsR, bnL, bnR;
+            hsL.setShelf (true, 3500.0, bright, sr); hsR.setShelf (true, 3500.0, bright, sr);
+            lsL.setShelf (false, 180.0, lowDb, sr);  lsR.setShelf (false, 180.0, lowDb, sr);
+            bnL.set (true, 2500.0, 0.7, sr); bnR.set (true, 2500.0, 0.7, sr);
+            for (int i = 0; i < n; ++i)
+            {
+                float l = a.ch[0][(size_t) i], r = a.ch[1][(size_t) i];
+                if (ring > 0.0) { const float m = (float) std::sin (2.0 * kPi * ringHz * i / sr); l = (float) (l * (1.0 - ring) + l * m * ring * 1.5); r = (float) (r * (1.0 - ring) + r * m * ring * 1.5); }
+                if (drive > 0.0) { const double g = 1.0 + drive * 8.0; l = (float) (std::tanh (l * g) / std::sqrt (g)); r = (float) (std::tanh (r * g) / std::sqrt (g)); }
+                if (wobble > 0.0) { const float tr = (float) (1.0 - 0.15 * wobble * (0.5 + 0.5 * std::sin (2.0 * kPi * 5.5 * i / sr))); l *= tr; r *= tr; }
+                if (bright != 0.0) { l = hsL.process (l); r = hsR.process (r); }
+                if (lowDb != 0.0) { l = lsL.process (l); r = lsR.process (r); }
+                if (breath > 0.0)   // a little air that follows the voice
+                {
+                    env += envA * (0.5f * (std::abs (l) + std::abs (r)) - env);
+                    l += bnL.process (gauss (rng)) * env * (float) breath * 2.0f;
+                    r += bnR.process (gauss (rng)) * env * (float) breath * 2.0f;
+                }
+                a.ch[0][(size_t) i] = l;
+                a.ch[1][(size_t) i] = r;
+            }
+            double eOut = 1e-12;   // keep the same loudness
+            for (int c = 0; c < 2; ++c) for (float x : a.ch[c]) eOut += (double) x * x;
+            const float g = (float) std::clamp (std::sqrt (eIn / eOut), 0.1, 10.0);
+            for (auto& c : a.ch) for (auto& x : c) x *= g;
+            R.formantOctave = oct;
+            tags.push_back (typeTags[ftype]);
+        }
     }
 
     // ---------------- 9. HARMONY ----------------

@@ -454,6 +454,30 @@ VoxEditor::VoxEditor (VoxProcessor& p) : proc (p)
         if (proc.isPreviewingSource()) setStatus (proc.hasSelection() ? "Playing the highlight, dry." : "Playing the original vocal, dry.");
     };
     addAndMakeVisible (sourcePlayBtn);
+    for (auto* l : { &origKeyLabel, &newKeyLabel })
+    {
+        l->setFont (boldFont (11.0f));
+        l->setColour (juce::Label::textColourId, red);
+        l->setJustificationType (juce::Justification::centredRight);
+        addAndMakeVisible (l);
+    }
+    origKeyLabel.setText ("ORIGINAL KEY", juce::dontSendNotification);
+    newKeyLabel.setText ("NEW KEY", juce::dontSendNotification);
+    origKeyStatus.setFont (boldFont (11.0f));
+    origKeyStatus.setColour (juce::Label::textColourId, textDim);
+    addAndMakeVisible (origKeyStatus);
+    origKeyBox.onChange = [this] {
+        if (updatingUi) return;
+        proc.setOriginalKeyOverride (origKeyBox.getSelectedId() <= 1 ? -1 : origKeyBox.getSelectedId() - 2);
+    };
+    newKeyBox.onChange = [this] {
+        if (updatingUi) return;
+        const int idx = newKeyBox.getSelectedId() <= 1 ? -1 : newKeyBox.getSelectedId() - 2;
+        proc.setNewKey (idx);
+        if (idx >= 0) setStatus ("Moving the vocal to " + newKeyBox.getText() + ". The bottom KEY adds on top (leave it at 0 normally).");
+    };
+    addAndMakeVisible (origKeyBox);
+    addAndMakeVisible (newKeyBox);
     sourceInfo.setFont (boldFont (13.0f));
     sourceInfo.setColour (juce::Label::textColourId, textDim);
     sourceInfo.setJustificationType (juce::Justification::centredLeft);
@@ -654,7 +678,17 @@ void VoxEditor::resized()
     sourceView.setBounds (sourceArea.getX(), sourceArea.getY(), sourceArea.getWidth(), 150);
     browseBtn.setBounds (sourceArea.getRight() - 110, sourceArea.getY() + 152, 110, 34);
     sourcePlayBtn.setBounds (sourceArea.getRight() - 110 - 8 - 150, sourceArea.getY() + 152, 150, 34);
-    sourceInfo.setBounds (sourceArea.getX() + 6, sourceArea.getY() + 152, sourceArea.getWidth() - 290, 34);
+    {
+        auto row = juce::Rectangle<int> (sourceArea.getX() + 6, sourceArea.getY() + 152, sourcePlayBtn.getX() - 8 - (sourceArea.getX() + 6), 34);
+        sourceInfo.setBounds (row.removeFromLeft (150));
+        origKeyLabel.setBounds (row.removeFromLeft (92));
+        row.removeFromLeft (6);
+        origKeyBox.setBounds (row.removeFromLeft (132).reduced (0, 2));
+        origKeyStatus.setBounds (row.removeFromLeft (70).withTrimmedLeft (6));
+        newKeyLabel.setBounds (row.removeFromLeft (60));
+        row.removeFromLeft (6);
+        newKeyBox.setBounds (row.reduced (0, 2));
+    }
 
     auto lr = juce::Rectangle<int> (100, 272, W - 128, 40);
     const int lw = lr.getWidth() / std::max (1, lengthBtns.size());
@@ -805,7 +839,7 @@ void VoxEditor::buildSettingsPanel()
         { "reverse", "Each slice backwards, or the whole result." },
         { "freeze", "Holds one tiny moment of the vocal as a long drone." },
         { "pitch", "Step makes each repeat climb (needs CHOP)." },
-        { "formant", "Deeper or squeakier voice without changing the note." },
+        { "formant", "Pick a voice (gender, child, demon...). Manual uses Shift. Never changes the key." },
         { "harmony", "Adds pitched layers for a thicker, choir-like sound." },
         { "stutter", "Quick retriggers. Ramp adds a roll into the end." },
         { "gate", "Rhythmic volume chops, locked to the beat." },
@@ -898,13 +932,12 @@ void VoxEditor::refreshAll()
         sourceView.trimManualOut = proc.isTrimManual (true);
         const double spb = res->sampleRate * 60.0 / res->bpm;
         const double beats = (res->trimEnd - res->trimStart) / spb;
-        sourceInfo.setText (proc.getSourceName() + "   |   " + juce::String (beats, 2) + " beats after trim ("
-                            + juce::String ((res->trimEnd - res->trimStart) / res->sampleRate, 2) + " s)", juce::dontSendNotification);
+        sourceInfo.setText (proc.getSourceName() + "  |  " + juce::String (beats, 2) + " beats", juce::dontSendNotification);
     }
     else
     {
         sourceView.shadeStart = sourceView.shadeEnd = -1;
-        sourceInfo.setText (proc.hasSource() ? proc.getSourceName() : "WAV, AIFF, FLAC, MP3 or OGG, up to 60 seconds", juce::dontSendNotification);
+        sourceInfo.setText (proc.hasSource() ? proc.getSourceName() : "WAV, AIFF, FLAC, MP3, OGG", juce::dontSendNotification);
     }
 
     resultView.audio = res ? &res->audio : nullptr;
@@ -912,6 +945,7 @@ void VoxEditor::refreshAll()
     resultView.bpm = res ? res->bpm : 120.0;
     resultView.markerSample = res && res->leadBars > 0 ? res->vocalStart : -1;
     updateSettingsTitle();
+    refreshKeyMenus();
     keySlider.setValue (proc.getSetting ("key"), juce::dontSendNotification);
     naturalBtn.setToggleState (proc.getSetting ("key.natural") > 0.5, juce::dontSendNotification);
     ottBtn.setToggleState (proc.getSetting ("ott") > 0.5, juce::dontSendNotification);
@@ -921,7 +955,10 @@ void VoxEditor::refreshAll()
     if (res && proc.hasSource())
     {
         if (res->detectedMidi >= 0)
-            noteLabel.setText ("NOTE  " + noteName (res->detectedMidi) + (res->keyShift != 0 ? "  ->  " + noteName (res->detectedMidi + res->keyShift) : juce::String()), juce::dontSendNotification);
+        {
+            const int moved = res->keyShift + res->formantOctave;
+            noteLabel.setText ("NOTE  " + noteName (res->detectedMidi) + (moved != 0 ? "  ->  " + noteName (res->detectedMidi + moved) : juce::String()), juce::dontSendNotification);
+        }
         else
             noteLabel.setText ("NOTE  no clear pitch", juce::dontSendNotification);
     }
@@ -1066,4 +1103,52 @@ void VoxEditorWrapper::resized()
     content.setTransform (juce::AffineTransform::scale (s));
     if (ready) proc.setUiScale (s);
     content.showScale (s);
+}
+
+void VoxEditor::refreshKeyMenus()
+{
+    const juce::ScopedValueSetter<bool> sv (updatingUi, true);
+    const auto& dk = proc.getDetectedKey();
+    int tonic, mode;
+    proc.getOriginalKey (tonic, mode);
+    const juce::String autoText = ! proc.hasSource() ? juce::String ("Auto")
+                                : dk.tonic < 0 ? juce::String ("Auto: ?")
+                                : "Auto: " + juce::String (vox::keyName (dk.tonic, dk.mode)) + (dk.status == 1 ? " (1 note)" : "");
+    const juce::String sig = autoText + "|" + juce::String (tonic) + "|" + juce::String (mode);
+    if (sig != keyMenuSignature)   // only rebuild when something changed, so an open menu isn't disturbed
+    {
+        keyMenuSignature = sig;
+        origKeyBox.clear (juce::dontSendNotification);
+        origKeyBox.addItem (autoText, 1);
+        origKeyBox.addSectionHeading ("MAJOR");
+        for (int k = 0; k < 12; ++k) origKeyBox.addItem (vox::keyName (k, 0), k + 2);
+        origKeyBox.addSectionHeading ("MINOR");
+        for (int k = 0; k < 12; ++k) origKeyBox.addItem (vox::keyName (k, 1), k + 14);
+        newKeyBox.clear (juce::dontSendNotification);
+        newKeyBox.addItem ("Same key", 1);
+        for (int idx = 0; idx < 24; ++idx)
+        {
+            if (idx == 0) newKeyBox.addSectionHeading ("MAJOR");
+            if (idx == 12) newKeyBox.addSectionHeading ("MINOR");
+            juce::String label = vox::keyName (idx % 12, idx / 12);
+            if (tonic >= 0)
+            {
+                int eff = -1;
+                const int sh = vox::keyShiftSemis (tonic, mode, idx, &eff);
+                if (mode >= 0 && idx / 12 != mode) label << " / " << vox::keyName (eff, mode);   // relative major/minor, same notes
+                label << "  (" << (sh > 0 ? "+" : "") << sh << ")";
+            }
+            newKeyBox.addItem (label, idx + 2);
+        }
+    }
+    origKeyBox.setSelectedId (proc.getOriginalKeyOverride() < 0 ? 1 : proc.getOriginalKeyOverride() + 2, juce::dontSendNotification);
+    newKeyBox.setSelectedId (proc.getNewKey() < 0 ? 1 : proc.getNewKey() + 2, juce::dontSendNotification);
+    newKeyBox.setEnabled (proc.hasSource() && tonic >= 0);
+    origKeyBox.setEnabled (proc.hasSource());
+    origKeyStatus.setText (! proc.hasSource() ? juce::String()
+                           : proc.getOriginalKeyOverride() >= 0 ? juce::String ("set by you")
+                           : dk.status == 3 ? juce::String ("likely")
+                           : dk.status == 2 ? "unclear" + (dk.altTonic >= 0 ? " (or " + juce::String (vox::keyName (dk.altTonic, dk.altMode)) + ")" : juce::String())
+                           : dk.status == 1 ? juce::String ("few notes") : juce::String ("no pitch"),
+                           juce::dontSendNotification);
 }

@@ -1,4 +1,4 @@
-# VOX Effects (WOLLER): v1.6.4
+# VOX Effects (WOLLER): v1.6.5
 
 Drop in a vocal, set its key, switch on any mix of 24 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
@@ -34,7 +34,7 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 | **Reverse** | Each slice backwards, or the whole result. | Each slice / Whole |
 | **Freeze** | Holds one tiny moment of the vocal as a long drone. | Position, Smoothness, Mix |
 | **Pitch** | Up or down in key, same length. Step makes each repeat climb (needs Chop). | Semitones, Step |
-| **Formant** | Deeper or squeakier voice without changing the note. | Shift |
+| **Formant** | Changes the character of the voice, never the key. **Type:** Manual (just the Shift knob, as before), **Male to Female** (formants up, brighter and a little breathier; adds an octave up only if the voice is too deep to pass as female), **Female to Male** (the opposite, an octave down only if needed), **Child**, **Giant**, **Chipmunk**, **Whisper** (keeps the words, removes the pitch), **Alien** (metallic shimmer), **Elder** (a slight shaky wobble, breathier), **Demon** (an octave down, dark and gritty). Any pitch move is a whole octave, so the key never changes. **Strength** sets how far it goes; **Fine** nudges the formants up or down. | Type, Strength (default 70%), Shift (Manual), Fine |
 | **Harmony** | Adds an octave up/down, a fifth, or all three. | Layers, Mix |
 | **Stutter** | Quick retriggers. Ramp adds a roll into the end. | Rate, Amount, Ramp |
 | **Gate** | Rhythmic volume chops, locked to the beat. | Pattern, Depth |
@@ -62,6 +62,8 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 | 6 | ro · roro · rororo · rock | | |
 
 **Lead In, Pre Stutter and bar lines:** the space in front of the vocal is always padded to whole bars, so the vocal hits exactly on a bar line. The white **VOCAL** line on the result shows where, and the file name says it too, for example `hello_VOX_shatter-leadin_vocal-at-bar3.wav`. In Ableton, drop the clip that many bars before where the vocal should land.
+
+**Key (source row):** when you load a vocal, VOX detects its key and shows it as **ORIGINAL KEY**, with how sure it is (likely / unclear / few notes). If it's wrong, pick the right key from that menu. **NEW KEY** moves the whole vocal to another key by the shortest move (shown next to each key, e.g. *A minor (+5)*); leave it on *Same key* and nothing changes. A pitch shift keeps a vocal's mode, so a minor vocal heading for a major key goes to that key's relative minor (same notes). NEW KEY adds to the bottom KEY −/+ (which stays as a free semitone shift for effects), and NATURAL VOICE applies to both. Both menus are saved with your set, not in recipes. Example: a male vocal detected in **E minor** → NEW KEY **A minor**, then FORMANT **Male to Female** = a female vocal in A.
 
 **Trim IN / OUT markers:** with Trim on, the source shows an **IN** and an **OUT** marker (flags along the bottom edge). Trim places them automatically, exactly as before (grey). **Drag** either one to set your own point; it turns white and stays where you put it. **Double-click** a marker to remove the trim on that side (it jumps to the edge of the sample, so nothing is cut there). **Option-click** a marker to make it automatic again. Loading a new vocal resets both to automatic. The markers are saved with your set, not in recipes.
 
@@ -111,6 +113,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.6.5:** Key detection (ORIGINAL KEY) and NEW KEY in the source row. Formant upgraded with voice types: Male to Female, Female to Male, Child, Giant, Chipmunk, Whisper, Alien, Elder, Demon (plus Manual), with Strength and Fine.
 - **v1.6.4:** Click anywhere on the RESULT to jump playback there. Trim IN / OUT markers on the source: drag to set your own points, double-click to remove the trim on that side, Option-click for automatic.
 - **v1.6.3:** New Telephone types Airline PA and Airport Terminal, and a Chime option (Off / Before / Before + After) with the two-tone "ding-dong".
 - **v1.6.2:** Fix: the window was too tall for laptop screens (PREVIEW, LOOP, SAVE and DRAG went off screen). The interface now scales: opens at 80%, SIZE menu 60–100%, resizable corner, size saved with the set.

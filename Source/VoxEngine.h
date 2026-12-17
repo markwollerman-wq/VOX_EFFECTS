@@ -32,6 +32,7 @@ struct RenderResult
     std::string tag;           // "chop16-shatter-leadin" for file names
     int detectedMidi = -1;     // main note of the vocal before Key shift (-1 = not sure)
     int keyShift = 0;          // semitones applied by the KEY control
+    int formantOctave = 0;     // octave moved by a Formant voice type (keeps the key)
     std::string riserText;     // Freeze Riser readout, e.g. "word x6 . syllable x8 . sound x16 . freeze 2 bars"
     int riserCounts[3] = { 0, 0, 0 };   // word / syllable / sound repeats
     bool riserUsedSelection = false;
@@ -45,6 +46,16 @@ RenderResult render (const Audio& source, double sampleRate, double bpm, const S
 
 // Main note of a vocal as a MIDI number, or -1 when no clear pitch is found.
 int detectNote (const Audio& a, double sampleRate);
+
+// Key of a vocal. status: 0 = no pitch found, 1 = not enough notes (tonic = main note, mode unknown),
+// 2 = unclear (best guess + alternative), 3 = likely.
+struct KeyInfo
+{
+    int tonic = -1, mode = -1, status = 0;
+    int altTonic = -1, altMode = -1;
+    double confidence = 0.0;
+};
+KeyInfo detectKey (const Audio& a, double sampleRate);
 
 // Helper used by the UI for the source display: where Trim would cut.
 void findTrim (const Audio& a, double sampleRate, double sensDb, bool doStart, bool doEnd, int& start, int& end);

@@ -51,6 +51,15 @@ public:
     void setUiScale (float s) { uiScale = s; }
     double getSourceSeconds() const { return sourceOrig.getNumSamples() / sourceOrigSr; }
 
+    // ---- key: detected when a vocal loads; ORIGINAL KEY can be corrected, NEW KEY moves the vocal (saved with the set, not in recipes)
+    const vox::KeyInfo& getDetectedKey() const { return detectedKey; }
+    int getOriginalKeyOverride() const { return origKeyOverride; }   // -1 = automatic, 0-23 = key index
+    void setOriginalKeyOverride (int idx);
+    int getNewKey() const { return newKeyIdx; }                       // -1 = same as original, 0-23
+    void setNewKey (int idx);
+    void getOriginalKey (int& tonic, int& mode) const;                // what's in use (override or detected)
+    int getTopShift() const;                                          // semitones for the NEW KEY move
+
     // ---- Trim IN / OUT markers dragged by hand (seconds into the source, -1 = automatic). Saved with the set, not in recipes.
     void setTrimPoint (bool out, double sec);
     void setTrimAuto (bool out);
@@ -114,6 +123,8 @@ private:
     uint32_t seed = 1;
     double selStart = -1.0, selEnd = -1.0;
     double trimInSec = -1.0, trimOutSec = -1.0;
+    vox::KeyInfo detectedKey;
+    int origKeyOverride = -1, newKeyIdx = -1;
     float uiScale = 0.8f;   // window size (80% fits a laptop screen); saved with the set
     bool wantResult = false;
 

@@ -42,6 +42,38 @@ Audio makeHello (double sr)
     return a;
 }
 
+
+// a "sung" line: harmonic tones with a vowel-ish formant shape, one per note (MIDI), with small gaps
+Audio makeMelody (double sr, const std::vector<std::pair<int, double>>& line)
+{
+    Audio a;
+    int total = 0;
+    for (auto& nl : line) total += (int) (nl.second * sr);
+    a.resize (total + (int) (sr * 0.2));
+    int pos = (int) (sr * 0.1);
+    for (auto& nl : line)
+    {
+        const double f0 = 440.0 * std::pow (2.0, (nl.first - 69) / 12.0);
+        const int len = (int) (nl.second * sr), gap = (int) (sr * 0.02);
+        double ph = 0;
+        for (int i = 0; i < len - gap && pos + i < a.size(); ++i)
+        {
+            ph += f0 / sr;
+            double x = 0;
+            for (int h = 1; h * f0 < 5000.0; ++h)
+            {
+                const double fh = h * f0;
+                const double fm = std::exp (-std::pow ((fh - 600.0) / 300.0, 2)) + 0.6 * std::exp (-std::pow ((fh - 1100.0) / 350.0, 2)) + 0.3 * std::exp (-std::pow ((fh - 2500.0) / 500.0, 2));
+                x += fm * std::sin (2 * M_PI * h * ph) / std::sqrt ((double) h);
+            }
+            const double env = std::min (1.0, std::min (i, len - gap - i) / (sr * 0.01));
+            a.ch[0][(size_t) (pos + i)] = a.ch[1][(size_t) (pos + i)] = (float) (x * env * 0.25);
+        }
+        pos += len;
+    }
+    return a;
+}
+
 bool sane (const RenderResult& r)
 {
     for (auto& c : r.audio.ch)
@@ -380,6 +412,69 @@ int main()
             Settings off = Settings::defaults();
             off.set ("trim.on", 0); off.set ("trim.out", 0.5);
             CHECK (render (src, sr, bpm, off, 1).trimEnd == src.size(), "markers do nothing with Trim off");
+        }
+
+        // ---------- v1.6.5: key detection, NEW KEY, Formant voice types ----------
+        {
+            auto eMinor = makeMelody (sr, { { 52, 0.5 }, { 55, 0.25 }, { 57, 0.25 }, { 59, 0.5 }, { 62, 0.25 }, { 59, 0.25 }, { 55, 0.25 }, { 57, 0.25 }, { 52, 0.75 }, { 54, 0.25 }, { 55, 0.25 }, { 52, 0.5 } });
+            auto aMajor = makeMelody (sr, { { 57, 0.5 }, { 61, 0.25 }, { 64, 0.25 }, { 66, 0.25 }, { 64, 0.25 }, { 61, 0.5 }, { 59, 0.25 }, { 62, 0.25 }, { 57, 0.75 }, { 56, 0.25 }, { 57, 0.5 } });
+            auto oneNote = makeMelody (sr, { { 52, 1.0 } });
+            auto k1 = detectKey (eMinor, sr), k2 = detectKey (aMajor, sr), k3 = detectKey (oneNote, sr);
+            std::printf ("  key: E minor line -> %s (%s, r=%.2f), A major line -> %s (%s), one note -> %s (status %d)\n",
+                         keyName (k1.tonic, k1.mode).c_str(), k1.status == 3 ? "likely" : "unclear", k1.confidence,
+                         keyName (k2.tonic, k2.mode).c_str(), k2.status == 3 ? "likely" : "unclear", keyName (k3.tonic, k3.mode).c_str(), k3.status);
+            CHECK (k1.tonic == 4 && k1.mode == 1, "E minor melody detected as E minor");
+            CHECK (k2.tonic == 9 && k2.mode == 0, "A major melody detected as A major");
+            CHECK (k3.status == 1 && k3.tonic == 4, "single note: not enough notes, main note E");
+            // shortest move, relative major/minor
+            int eff = -1;
+            CHECK (keyShiftSemis (4, 1, 12 + 9) == 5, "E minor -> A minor = +5");
+            CHECK (keyShiftSemis (4, 1, 0, &eff) == 5 && eff == 9, "E minor -> C major uses A minor (+5)");
+            CHECK (keyShiftSemis (4, 0, 9) == 5, "E major -> A major = +5");
+            CHECK (keyShiftSemis (5, 0, 0) == -5, "F -> C = -5 (shortest)");
+            CHECK (keyShiftSemis (4, 1, 12 + 11) == -5, "E minor -> B minor = -5");
+            CHECK (keyShiftSemis (4, -1, 9) == 5, "unknown mode: tonic E -> A = +5");
+            // NEW KEY move in a render
+            Settings tk = Settings::defaults();
+            tk.set ("keyshift.top", 5);
+            auto rk2 = render (eMinor, sr, bpm, tk, 1);
+            const int nBefore = detectNote (render (eMinor, sr, bpm, Settings::defaults(), 1).audio, sr), nAfter = detectNote (rk2.audio, sr);
+            CHECK (rk2.keyShift == 5 && std::abs ((nAfter - nBefore) - 5) <= 1, "NEW KEY +5 moves the vocal up 5 (%d -> %d)", nBefore, nAfter);
+            tk.set ("key", 2);
+            CHECK (render (eMinor, sr, bpm, tk, 1).keyShift == 7, "NEW KEY and the bottom KEY add together");
+
+            // voice types: a deep male (A2, 110 Hz), a higher male (E3, 165 Hz), a female (A3, 220 Hz)
+            auto deep = makeMelody (sr, { { 45, 0.5 }, { 47, 0.5 }, { 45, 0.5 } });
+            auto midM = makeMelody (sr, { { 52, 0.5 }, { 54, 0.5 }, { 52, 0.5 } });
+            auto fem  = makeMelody (sr, { { 57, 0.5 }, { 59, 0.5 }, { 57, 0.5 } });
+            auto runType = [&] (const Audio& in, int type, double strength = 70.0) {
+                Settings tf = Settings::defaults();
+                tf.set ("trim.on", 0); tf.set ("formant.on", 1); tf.set ("formant.type", type); tf.set ("formant.strength", strength);
+                return render (in, sr, bpm, tf, 1);
+            };
+            struct Case { const char* name; const Audio* in; int type; int wantOct; };
+            const Case cases[] = { { "deep male -> female", &deep, 1, 12 }, { "E3 male -> female", &midM, 1, 0 }, { "female -> male", &fem, 2, -12 },
+                                   { "E3 male -> male", &midM, 2, 0 }, { "child", &midM, 3, 12 }, { "giant", &midM, 4, -12 }, { "chipmunk", &midM, 5, 12 },
+                                   { "elder", &midM, 8, 0 }, { "demon", &midM, 9, -12 }, { "alien", &midM, 7, 0 } };
+            for (auto& c : cases)
+            {
+                auto rr = runType (*c.in, c.type);
+                const int n0 = detectNote (*c.in, sr), n1 = detectNote (rr.audio, sr);
+                double e0 = 0, e1 = 0;
+                for (int i = 0; i < c.in->size(); ++i) { e0 += std::pow (c.in->ch[0][(size_t) i], 2); e1 += std::pow (rr.audio.ch[0][(size_t) i], 2); }
+                const double lvl = 10 * std::log10 (e1 / e0);
+                std::printf ("  formant %-20s note %d -> %d (octave %+d), level %+.1f dB\n", c.name, n0, n1, rr.formantOctave, lvl);
+                CHECK (sane (rr) && rr.formantOctave == c.wantOct && std::abs (lvl) < 3.0, "%s: octave %d (want %d)", c.name, rr.formantOctave, c.wantOct);
+                if (c.type != 7) CHECK (n1 >= 0 && std::abs ((n1 - n0) - c.wantOct) <= 1, "%s: lands an octave move away, same key (%d -> %d)", c.name, n0, n1);
+            }
+            auto rw = runType (midM, 6, 100.0);
+            std::printf ("  formant whisper: note %d -> %d\n", detectNote (midM, sr), detectNote (rw.audio, sr));
+            CHECK (sane (rw) && detectNote (rw.audio, sr) == -1, "whisper removes the pitch");
+            // manual type still behaves exactly as before
+            Settings tm2 = Settings::defaults();
+            tm2.set ("formant.on", 1);
+            auto rman = render (src, sr, bpm, tm2, 1);
+            CHECK (rman.formantOctave == 0 && rman.tag.find ("formant") != std::string::npos, "Manual formant unchanged");
         }
         // ---------- v1.5: Lead Out ----------
         for (int st = 0; st < 3; ++st)

@@ -46,6 +46,7 @@ vox::Settings VoxProcessor::currentSettings() const
     vox::Settings s = vox::Settings::defaults();
     for (auto& kv : s.v)
         kv.second = (double) settings.getProperty (idFor (kv.first), kv.second);
+    if (const int ts = getTopShift(); ts != 0) s.set ("keyshift.top", ts);   // NEW KEY move (not in recipes)
     if (trimInSec >= 0.0) s.set ("trim.in", trimInSec);     // hand-placed trim markers (not in recipes either)
     if (trimOutSec >= 0.0) s.set ("trim.out", trimOutSec);
     if (hasSelection())   // the highlight travels with the render, but isn't part of the settings tree (so not in recipes)
@@ -54,6 +55,35 @@ vox::Settings VoxProcessor::currentSettings() const
         s.set ("sel.end", selEnd);
     }
     return s;
+}
+
+void VoxProcessor::setOriginalKeyOverride (int idx)
+{
+    origKeyOverride = juce::jlimit (-1, 23, idx);
+    if (wantResult) dirtyTicks = 2;
+    sendChangeMessage();
+}
+
+void VoxProcessor::setNewKey (int idx)
+{
+    newKeyIdx = juce::jlimit (-1, 23, idx);
+    if (wantResult) dirtyTicks = 2;
+    sendChangeMessage();
+}
+
+void VoxProcessor::getOriginalKey (int& tonic, int& mode) const
+{
+    if (origKeyOverride >= 0) { tonic = origKeyOverride % 12; mode = origKeyOverride / 12; return; }
+    tonic = detectedKey.tonic;
+    mode = detectedKey.mode;
+}
+
+int VoxProcessor::getTopShift() const
+{
+    int tonic, mode;
+    getOriginalKey (tonic, mode);
+    if (newKeyIdx < 0 || tonic < 0) return 0;
+    return vox::keyShiftSemis (tonic, mode, newKeyIdx);
 }
 
 void VoxProcessor::setTrimPoint (bool out, double sec)
@@ -186,6 +216,7 @@ bool VoxProcessor::loadFile (const juce::File& f, juce::String& error)
     sourceName = f.getFileNameWithoutExtension();
     selStart = selEnd = -1.0;   // a new vocal starts with no highlight
     trimInSec = trimOutSec = -1.0;   // and automatic trim
+    origKeyOverride = newKeyIdx = -1;   // and its own key
     resampleSource();
     generate (true);
     return true;
@@ -212,6 +243,7 @@ void VoxProcessor::resampleSource()
         }
     }
     source = out;
+    detectedKey = vox::detectKey (*source, renderSr);
     {
         const juce::SpinLock::ScopedLockType sl (playLock);
         playingSource = source;
@@ -521,6 +553,8 @@ void VoxProcessor::getStateInformation (juce::MemoryBlock& dest)
     st.setProperty ("selStart", selStart, nullptr);
     st.setProperty ("uiScale", (double) uiScale, nullptr);
     st.setProperty ("trimIn", trimInSec, nullptr);
+    st.setProperty ("origKey", origKeyOverride, nullptr);
+    st.setProperty ("newKey", newKeyIdx, nullptr);
     st.setProperty ("trimOut", trimOutSec, nullptr);
     st.setProperty ("selEnd", selEnd, nullptr);
     if (hasSource())
@@ -553,8 +587,9 @@ void VoxProcessor::setStateInformation (const void* data, int size)
     const double savedSelS = (double) st.getProperty ("selStart", -1.0), savedSelE = (double) st.getProperty ("selEnd", -1.0);
     uiScale = juce::jlimit (0.5f, 1.2f, (float) (double) st.getProperty ("uiScale", 0.8));
     const double savedTi = (double) st.getProperty ("trimIn", -1.0), savedTo = (double) st.getProperty ("trimOut", -1.0);
+    const int savedOrigKey = (int) st.getProperty ("origKey", -1), savedNewKey = (int) st.getProperty ("newKey", -1);
 
-    juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this, s, hadResult, wavB64, name, savedSeed, savedSelS, savedSelE, savedTi, savedTo] {
+    juce::MessageManager::callAsync ([safe = juce::WeakReference<VoxProcessor> (this), this, s, hadResult, wavB64, name, savedSeed, savedSelS, savedSelE, savedTi, savedTo, savedOrigKey, savedNewKey] {
         if (safe == nullptr) return;
         wantResult = false;
         applySettings (s);
@@ -581,6 +616,8 @@ void VoxProcessor::setStateInformation (const void* data, int size)
         selEnd = savedSelE;
         trimInSec = savedTi;
         trimOutSec = savedTo;
+        origKeyOverride = savedOrigKey;
+        newKeyIdx = savedNewKey;
         dirtyTicks = -1;
         if (hadResult && hasSource()) generate (false);
         else sendChangeMessage();

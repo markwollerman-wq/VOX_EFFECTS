@@ -140,7 +140,10 @@ private:
     juce::Rectangle<int> settingsArea, sourceArea;
 
     juce::TextButton generateBtn { "GENERATE" }, resetBtn { "RESET ALL" }, previewBtn { "PREVIEW" }, saveBtn { "SAVE" };
-    juce::Label keyLabel, noteLabel;
+    juce::Label keyLabel, noteLabel, origKeyLabel, origKeyStatus, newKeyLabel;
+    juce::ComboBox origKeyBox, newKeyBox;
+    juce::String keyMenuSignature;
+    void refreshKeyMenus();
     juce::Slider keySlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::TextButton naturalBtn { "NATURAL VOICE" }, loopBtn { "LOOP" }, ottBtn { "OTT" }, sourcePlayBtn { "PLAY SOURCE" };
     juce::Slider ottDepth { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxRight };

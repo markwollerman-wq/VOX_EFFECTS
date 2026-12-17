@@ -67,6 +67,27 @@ inline std::string preStutterText (int variance, bool gapBeforeWord)
     return t + (gapBeforeWord ? " \u00b7 ROCK" : "-ROCK");
 }
 
+// ---- keys: index 0-11 = C..B major, 12-23 = C..B minor
+inline std::string keyName (int tonic, int mode)   // mode 0 major, 1 minor, -1 unknown
+{
+    static const char* n[12] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    if (tonic < 0) return "?";
+    return std::string (n[tonic % 12]) + (mode == 1 ? " minor" : (mode == 0 ? " major" : ""));
+}
+
+// Shortest move (-5..+6 semitones) from the original key to a target key. A pitch shift keeps the mode,
+// so a minor vocal heading for a major key goes to that key's relative minor (same notes), and vice versa.
+inline int keyShiftSemis (int origTonic, int origMode, int targetIdx, int* effTonic = nullptr)
+{
+    int tt = targetIdx % 12;
+    const int tm = targetIdx / 12;
+    if (origMode >= 0 && tm != origMode) tt = origMode == 1 ? (tt + 9) % 12 : (tt + 3) % 12;
+    if (effTonic) *effTonic = tt;
+    int d = ((tt - origTonic) % 12 + 12) % 12;
+    if (d > 6) d -= 12;
+    return d;
+}
+
 inline const std::vector<std::string>& lengthChoices()
 {
     static const std::vector<std::string> c = { "Original", "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars" };
@@ -106,7 +127,10 @@ inline const std::vector<EffectDef>& effects()
                                 knob ("freeze.mix", "Mix", 0, 100, 100, " %") } },
         { "pitch", "PITCH", { knob ("pitch.semis", "Semitones", -12, 12, 5, " st"),
                               knob ("pitch.step", "Step", -3, 3, 0, " st") } },
-        { "formant", "FORMANT", { knob ("formant.amount", "Shift", -12, 12, -5, "") } },
+        { "formant", "FORMANT", { choice ("formant.type", "Type", { "Manual", "Male to Female", "Female to Male", "Child", "Giant", "Chipmunk", "Whisper", "Alien", "Elder", "Demon" }, 0),
+                                  knob ("formant.strength", "Strength", 0, 100, 70, " %", 1.0),
+                                  knob ("formant.amount", "Shift (Manual)", -12, 12, -5, "", 1.0),
+                                  knob ("formant.fine", "Fine", -6, 6, 0, "", 0.5) } },
         { "harmony", "HARMONY", { choice ("harmony.layers", "Layers", { "Octave up", "Octave down", "Fifth up", "Oct up + down", "Choir (all)" }, 3),
                                   knob ("harmony.mix", "Mix", 0, 100, 50, " %") } },
         { "stutter", "STUTTER", { choice ("stutter.rate", "Rate", { "1/32", "1/64", "1/128" }, 0),
