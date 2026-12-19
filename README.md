@@ -1,4 +1,4 @@
-# VOX Effects (WOLLER): v1.6.5
+# VOX Effects (WOLLER): v1.6.6
 
 Drop in a vocal, set its key, switch on any mix of 24 effects, press **Generate**, preview it, then drag the processed vocal straight into Ableton or save it to your User Library.
 
@@ -71,6 +71,8 @@ The plugin reads Ableton's tempo, so chops and the Lead In always fit your proje
 
 **OTT** (next to KEY) is "over the top" three-band upward and downward compression: it squashes the loud parts and pulls up quiet details, reverb tails and echoes, for a dense, bright, in-your-face sound. It runs last, after every effect. **Depth** (default 100%) blends it with the uncompressed sound; 20–50% is a common subtler setting.
 
+**Resetting settings:** a small ↺ appears next to any setting you've changed; click it to put that one setting back to default (double-clicking a knob does the same). The **RESET** button on an effect's settings panel puts all of that effect's settings back to default (it stays switched on, and other effects aren't touched).
+
 **Reset All** switches every effect off and returns every setting to its default. Your vocal stays loaded.
 
 ## Recipes
@@ -113,6 +115,7 @@ To build the test tool, add `-DVOX_BUILD_TESTS=ON` to the first command. Running
 
 ## Version history
 
+- **v1.6.6:** Much more accurate formant engine ("true envelope"): the voice's resonances are traced precisely and moved by the right amount, the same on both channels, and the fundamental is protected so voices keep their body. Male to Female retuned on a real vocal (resonances +15–20%, stronger fundamental, gentler brightness); octave voice types shape the resonances before the octave move. Formant Manual's default Shift is now −3 (the accurate engine makes −5 very strong). Whisper keeps its level. New ↺ reset next to every changed setting, and a RESET button per effect. GitHub build now runs on Intel Macs (macos-15-intel) to avoid the Apple Silicon queue; the plugin is still universal.
 - **v1.6.5:** Key detection (ORIGINAL KEY) and NEW KEY in the source row. Formant upgraded with voice types: Male to Female, Female to Male, Child, Giant, Chipmunk, Whisper, Alien, Elder, Demon (plus Manual), with Strength and Fine.
 - **v1.6.4:** Click anywhere on the RESULT to jump playback there. Trim IN / OUT markers on the source: drag to set your own points, double-click to remove the trim on that side, Option-click for automatic.
 - **v1.6.3:** New Telephone types Airline PA and Airport Terminal, and a Chime option (Off / Before / Before + After) with the two-tone "ding-dong".

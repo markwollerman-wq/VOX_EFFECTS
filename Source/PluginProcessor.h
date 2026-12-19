@@ -40,6 +40,7 @@ public:
     vox::Settings currentSettings() const;
     void applySettings (const vox::Settings&);
     void resetAll();
+    void resetEffectSettings (const std::string& id);   // one effect's settings back to default (doesn't switch it on/off)
 
     // ---- source vocal
     bool loadFile (const juce::File&, juce::String& error);

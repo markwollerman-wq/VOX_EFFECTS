@@ -182,6 +182,13 @@ void VoxProcessor::resetAll()
     applySettings (d);
 }
 
+void VoxProcessor::resetEffectSettings (const std::string& id)
+{
+    for (auto& e : vox::effects())
+        if (e.id == id)
+            for (auto& p : e.params) setSetting (p.key, p.def);
+}
+
 void VoxProcessor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&)
 {
     if (wantResult) dirtyTicks = 2;   // regenerate ~200 ms after the last change

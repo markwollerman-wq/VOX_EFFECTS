@@ -318,6 +318,23 @@ void WaveView::mouseDoubleClick (const juce::MouseEvent& e)
     if (onSelectionCleared) onSelectionCleared();
 }
 
+void ResetButton::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (1.5f);
+    const auto col = isMouseOver() ? juce::Colours::white : red;
+    juce::Path arc;
+    const auto c = r.getCentre();
+    const float rad = std::min (r.getWidth(), r.getHeight()) * 0.38f;
+    arc.addCentredArc (c.x, c.y, rad, rad, 0.0f, -2.4f, 2.0f, true);
+    g.setColour (col);
+    g.strokePath (arc, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    // arrowhead at the start of the arc
+    const float ax = c.x + rad * std::sin (-2.4f), ay = c.y - rad * std::cos (-2.4f);
+    juce::Path head;
+    head.addTriangle (ax - 3.5f, ay - 1.0f, ax + 2.0f, ay - 3.0f, ax + 0.5f, ay + 3.0f);
+    g.fillPath (head);
+}
+
 void EffectTile::paint (juce::Graphics& g)
 {
     if (dim) g.beginTransparencyLayer (0.3f);
@@ -502,6 +519,12 @@ VoxEditor::VoxEditor (VoxProcessor& p) : proc (p)
         addAndMakeVisible (t);
     }
 
+    resetFxBtn.onClick = [this] {
+        const auto& e = vox::effects()[(size_t) selected];
+        proc.resetEffectSettings (e.id);
+        setStatus (juce::String (e.name) + " settings are back to default.");
+    };
+    addAndMakeVisible (resetFxBtn);
     settingsTitle.setFont (boldFont (13.0f));
     settingsTitle.setColour (juce::Label::textColourId, red);
     addAndMakeVisible (settingsTitle);
@@ -700,7 +723,8 @@ void VoxEditor::resized()
         tiles[i]->setBounds (grid.getX() + (i % cols) * tw, grid.getY() + (i / cols) * th, tw - 6, th - 4);
 
     settingsArea = { 14, 584, W - 28, 140 };
-    settingsTitle.setBounds (settingsArea.getX() + 14, settingsArea.getY() + 4, settingsArea.getWidth() - 28, 20);
+    settingsTitle.setBounds (settingsArea.getX() + 14, settingsArea.getY() + 4, settingsArea.getWidth() - 120, 20);
+    resetFxBtn.setBounds (settingsArea.getRight() - 96, settingsArea.getY() + 2, 84, 24);
     buildSettingsPanel();
 
     auto gen = juce::Rectangle<int> (14, 732, W - 28, 44);
@@ -741,6 +765,7 @@ void VoxEditor::buildSettingsPanel()
         if (pc->slider) removeChildComponent (pc->slider.get());
         if (pc->combo) removeChildComponent (pc->combo.get());
         if (pc->label) removeChildComponent (pc->label.get());
+        if (pc->reset) removeChildComponent (pc->reset.get());
     }
     paramCtls.clear();
     const auto& e = vox::effects()[(size_t) selected];
@@ -819,6 +844,18 @@ void VoxEditor::buildSettingsPanel()
             addAndMakeVisible (c);
         }
         addAndMakeVisible (pc->label.get());
+        pc->def = pd.def;
+        pc->reset = std::make_unique<ResetButton>();
+        pc->reset->onClick = [this, key = pd.key, def = pd.def] { proc.setSetting (key, def); };
+        {
+            // just to the right of the label's text
+            const auto lb = pc->label->getBounds();
+            const float tw = juce::GlyphArrangement::getStringWidth (pc->label->getFont(), pc->label->getText());
+            const int rx = juce::jmin (lb.getRight() - 14, juce::roundToInt (lb.getCentreX() + tw * 0.5f + 4.0f));
+            pc->reset->setBounds (rx, lb.getY() + (lb.getHeight() - 14) / 2, 14, 14);
+        }
+        pc->reset->setVisible (std::abs (proc.getSetting (pd.key) - pd.def) > 1e-6);
+        addChildComponent (pc->reset.get());
         paramCtls.push_back (std::move (pc));
         x += slotW;
     }
@@ -909,6 +946,7 @@ void VoxEditor::refreshAll()
     {
         if (pc->slider) pc->slider->setValue (proc.getSetting (pc->key), juce::dontSendNotification);
         if (pc->combo) pc->combo->setSelectedId ((int) proc.getSetting (pc->key) + 1, juce::dontSendNotification);
+        if (pc->reset) pc->reset->setVisible (std::abs (proc.getSetting (pc->key) - pc->def) > 1e-6);   // shows only when changed
     }
 
     const auto res = proc.getResult();

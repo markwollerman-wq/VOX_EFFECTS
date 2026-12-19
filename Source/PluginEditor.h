@@ -58,6 +58,17 @@ private:
     double anchor = 0.0;
 };
 
+// Small circular-arrow button: puts one setting back to its default. Only shown when the setting was changed.
+class ResetButton : public juce::Component
+{
+public:
+    std::function<void()> onClick;
+    void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent& e) override { if (getLocalBounds().contains (e.getPosition()) && onClick) onClick(); }
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+};
+
 class EffectTile : public juce::Component
 {
 public:
@@ -135,7 +146,10 @@ private:
         std::unique_ptr<juce::Slider> slider;
         std::unique_ptr<juce::ComboBox> combo;
         std::unique_ptr<juce::Label> label;
+        std::unique_ptr<ResetButton> reset;
+        double def = 0.0;
     };
+    juce::TextButton resetFxBtn { "RESET" };
     std::vector<std::unique_ptr<ParamCtl>> paramCtls;
     juce::Rectangle<int> settingsArea, sourceArea;
 

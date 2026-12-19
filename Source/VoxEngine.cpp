@@ -411,30 +411,79 @@ void pitchShiftSection (Audio& a, double sr, int start, int len, double semis)
 }
 
 // Moves the formants (voice character) by semis without changing the note.
-void formantShift (std::vector<float>& c, double sr, double semis)
+// Moves the formants (the voice's resonances: throat/mouth size) by semis without changing the note.
+// Uses a "true envelope": an iterative cepstral fit that follows the tops of the harmonics, so the
+// resonances are traced precisely instead of blurred. The envelope comes from the mid signal and the
+// same gains go to both channels, so the stereo image doesn't move.
+void formantShiftStereo (Audio& a, double sr, double semis)
 {
+    if (std::abs (semis) < 1e-3 || a.size() < 64) return;
     const double f = std::pow (2.0, semis / 12.0);
-    const int N = sr > 50000.0 ? 2048 : 1024, H = N / 4, lifter = std::max (8, N / 40);
-    c = stftProcess (c, N, H, [&] (std::vector<cpx>& X) {
-        const int half = N / 2;
-        std::vector<cpx> cep ((size_t) N);
-        for (int k = 0; k < N; ++k) cep[(size_t) k] = cpx (std::log (std::abs (X[(size_t) k]) + 1e-6f), 0.0f);
-        fft (cep, true);
-        for (int k = lifter; k <= N - lifter; ++k) cep[(size_t) k] = 0.0f;
-        fft (cep, false);
-        std::vector<float> env ((size_t) half + 1);
-        for (int k = 0; k <= half; ++k) env[(size_t) k] = cep[(size_t) k].real();
+    const int N = sr > 50000.0 ? 4096 : 2048, H = N / 4, half = N / 2, n = a.size();
+    const int note = detectNote (a, sr);
+    const double f0 = note > 0 ? 440.0 * std::pow (2.0, (note - 69) / 12.0) : 150.0;
+    const int L = std::clamp ((int) std::round (0.5 * sr / f0), 16, half - 2);   // follow the resonances, not the harmonics
+    const auto w = hann (N);
+    std::vector<float> out[2] = { std::vector<float> ((size_t) n + N, 0.0f), std::vector<float> ((size_t) n + N, 0.0f) };
+    std::vector<float> norm ((size_t) n + N, 0.0f);
+    std::vector<cpx> X0 ((size_t) N), X1 ((size_t) N), Mi ((size_t) N), cep ((size_t) N);
+    std::vector<double> A ((size_t) half + 1), V ((size_t) half + 1), env ((size_t) half + 1);
+    for (int pos = -N; pos < n; pos += H)
+    {
+        double frameE = 0.0;
+        for (int i = 0; i < N; ++i)
+        {
+            const int idx = pos + i;
+            const float x0 = idx >= 0 && idx < n ? a.ch[0][(size_t) idx] : 0.0f, x1 = idx >= 0 && idx < n ? a.ch[1][(size_t) idx] : 0.0f;
+            X0[(size_t) i] = cpx (x0 * w[(size_t) i], 0.0f);
+            X1[(size_t) i] = cpx (x1 * w[(size_t) i], 0.0f);
+            Mi[(size_t) i] = cpx (0.5f * (x0 + x1) * w[(size_t) i], 0.0f);
+            frameE += (double) x0 * x0 + (double) x1 * x1;
+        }
+        if (frameE < 1e-12) continue;
+        fft (X0, false); fft (X1, false); fft (Mi, false);
+        for (int k = 0; k <= half; ++k) V[(size_t) k] = A[(size_t) k] = std::log (std::abs (Mi[(size_t) k]) + 1e-7);
+        for (int it = 0; it < 10; ++it)
+        {
+            for (int k = 0; k < N; ++k) cep[(size_t) k] = cpx ((float) V[(size_t) (k <= half ? k : N - k)], 0.0f);
+            fft (cep, true);
+            for (int k = L; k <= N - L; ++k) cep[(size_t) k] = 0.0f;
+            fft (cep, false);
+            double maxD = 0.0;
+            for (int k = 0; k <= half; ++k)
+            {
+                env[(size_t) k] = cep[(size_t) k].real();
+                const double d = A[(size_t) k] - env[(size_t) k];
+                maxD = std::max (maxD, d);
+                V[(size_t) k] = std::max (A[(size_t) k], env[(size_t) k]);
+            }
+            if (maxD < 0.23) break;   // within ~2 dB of every harmonic peak
+        }
         for (int k = 0; k <= half; ++k)
         {
             const double srcK = k / f;
             const int k0 = (int) srcK;
-            const float fr = (float) (srcK - k0);
-            const float newEnv = k0 + 1 <= half ? env[(size_t) k0] + fr * (env[(size_t) k0 + 1] - env[(size_t) k0]) : env[(size_t) half] - 4.0f;
-            const float gain = std::exp (std::clamp (newEnv - env[(size_t) k], -8.0f, 4.0f));
-            X[(size_t) k] *= gain;
-            if (k > 0 && k < half) X[(size_t) (N - k)] = std::conj (X[(size_t) k]);
+            const double fr = srcK - k0;
+            const double newEnv = k0 + 1 <= half ? env[(size_t) k0] + fr * (env[(size_t) k0 + 1] - env[(size_t) k0]) : env[(size_t) half] - 4.0;
+            float g = (float) std::exp (std::clamp (newEnv - env[(size_t) k], -6.0, 3.0));
+            if (k * sr / N < 1.6 * f0) g = std::max (g, 1.0f);   // never thin out the fundamental: the voice keeps its body and its pitch
+            X0[(size_t) k] *= g;
+            X1[(size_t) k] *= g;
+            if (k > 0 && k < half) { X0[(size_t) (N - k)] = std::conj (X0[(size_t) k]); X1[(size_t) (N - k)] = std::conj (X1[(size_t) k]); }
         }
-    });
+        fft (X0, true); fft (X1, true);
+        for (int i = 0; i < N; ++i)
+        {
+            const int idx = pos + i;
+            if (idx < 0 || idx >= n) continue;
+            out[0][(size_t) idx] += X0[(size_t) i].real() * w[(size_t) i];
+            out[1][(size_t) idx] += X1[(size_t) i].real() * w[(size_t) i];
+            norm[(size_t) idx] += w[(size_t) i] * w[(size_t) i];
+        }
+    }
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < n; ++i)
+            if (norm[(size_t) i] > 1e-3f) a.ch[c][(size_t) i] = out[c][(size_t) i] / norm[(size_t) i];
 }
 
 // Extreme, smeared stretch: keeps each moment's spectrum but randomises the phases (dreamy pad sound).
@@ -784,7 +833,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
     {
         pitchShift (a, sr, (double) keySemis);
         if (s.geti ("key.natural") == 1)
-            for (auto& c : a.ch) formantShift (c, sr, -keySemis);   // keep the same voice character
+            formantShiftStereo (a, sr, -keySemis);   // keep the same voice character
         char b[16];
         std::snprintf (b, sizeof (b), "key%+d", keySemis);
         tags.push_back (b);
@@ -1319,7 +1368,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
         const int ftype = std::clamp (s.geti ("formant.type"), 0, 9);
         if (ftype == 0)   // Manual: just the Shift knob, as before
         {
-            for (auto& c : a.ch) formantShift (c, sr, s.get ("formant.amount"));
+            formantShiftStereo (a, sr, s.get ("formant.amount"));
             tags.push_back ("formant");
         }
         else
@@ -1330,11 +1379,12 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
             for (int c = 0; c < 2; ++c) for (float x : a.ch[c]) eIn += (double) x * x;
             const int note = detectNote (a, sr);   // where the voice sits right now (after any key change)
             int oct = 0;
-            double fmt = 0, bright = 0, lowDb = 0, breath = 0, drive = 0, ring = 0, ringHz = 0, wobble = 0, whisper = 0;
+            double fmt = 0, bright = 0, lowDb = 0, breath = 0, drive = 0, ring = 0, ringHz = 0, wobble = 0, whisper = 0, h1Db = 0;
             switch (ftype)
             {
-                case 1: fmt = 3.5 * st; bright = 4 * st; lowDb = -3 * st; breath = 0.05 * st; oct = (note >= 0 && note < 50) ? 12 : 0; break;   // up an octave only if below ~147 Hz
-                case 2: fmt = -3.5 * st; bright = -2 * st; lowDb = 3 * st; oct = (note > 52) ? -12 : 0; break;                                 // down only if above ~165 Hz
+                // female voices: resonances ~15-20% higher, a stronger fundamental (softer, breathier), a touch brighter
+                case 1: fmt = 3.5 * st; bright = 2.5 * st; lowDb = -1.5 * st; h1Db = 5 * st; breath = 0.03 * st; oct = (note >= 0 && note < 50) ? 12 : 0; break;   // up an octave only if below ~147 Hz
+                case 2: fmt = -3.5 * st; bright = -2 * st; lowDb = 3 * st; h1Db = -3 * st; oct = (note > 52) ? -12 : 0; break;                                    // down only if above ~165 Hz
                 case 3: oct = 12; fmt = 5 * st; bright = 3 * st; lowDb = -4 * st; break;
                 case 4: oct = -12; fmt = -5 * st; lowDb = 4 * st; bright = -2 * st; break;
                 case 5: oct = 12; fmt = 12 * st; break;                        // formants ride up with the pitch
@@ -1344,17 +1394,21 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
                 case 9: oct = -12; fmt = -4 * st; lowDb = 5 * st; drive = st; break;
                 default: break;
             }
-            if (oct != 0) pitchShift (a, sr, (double) oct);
-            const double fTotal = -oct + fmt + fine;   // undo the octave's character change, then move by the type
+            // shape the resonances first, on the original voice (most accurate), pre-compensating the octave move;
+            // then the octave shift carries them to exactly where the type wants them
+            const double fTotal = -oct + fmt + fine;
             if (std::abs (fTotal) > 1e-3)
-                for (auto& c : a.ch) formantShift (c, sr, fTotal);
+                formantShiftStereo (a, sr, fTotal);
+            if (oct != 0) pitchShift (a, sr, (double) oct);
             if (wobble > 0.0)   // Elder: a slight shaky vibrato and tremolo
                 pitchShiftGlide (a, sr, [&] (int t) { return 0.35 * wobble * std::sin (2.0 * kPi * 5.5 * t / sr); });
             if (whisper > 0.0)   // Whisper: keep the words (the spectrum), throw away the pitch (random phases)
             {
                 std::uniform_real_distribution<float> ph (0.0f, (float) (2.0 * kPi));
+                const auto rngStart = rng;   // identical random phases on both channels (keeps the stereo image and the level)
                 for (auto& c : a.ch)
                 {
+                    rng = rngStart;
                     auto wet = stftProcess (c, 512, 128, [&] (std::vector<cpx>& X) {
                         const int N = (int) X.size();
                         for (int k = 1; k < N / 2; ++k)
@@ -1371,9 +1425,12 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
             const float envA = (float) (1.0 - std::exp (-1.0 / (sr * 0.010)));
             float env = 0.0f;
             Biquad hsL, hsR, lsL, lsR, bnL, bnR;
-            hsL.setShelf (true, 3500.0, bright, sr); hsR.setShelf (true, 3500.0, bright, sr);
-            lsL.setShelf (false, 180.0, lowDb, sr);  lsR.setShelf (false, 180.0, lowDb, sr);
+            hsL.setShelf (true, 3000.0, bright, sr); hsR.setShelf (true, 3000.0, bright, sr);
+            lsL.setShelf (false, 110.0, lowDb, sr);  lsR.setShelf (false, 110.0, lowDb, sr);   // below the fundamental: only chest rumble
             bnL.set (true, 2500.0, 0.7, sr); bnR.set (true, 2500.0, 0.7, sr);
+            Biquad h1L, h1R;   // the fundamental (first harmonic)
+            const double f0Hz = note >= 0 ? 440.0 * std::pow (2.0, (note + oct - 69) / 12.0) : 200.0;
+            h1L.setPeak (f0Hz, 1.0, h1Db, sr); h1R.setPeak (f0Hz, 1.0, h1Db, sr);
             for (int i = 0; i < n; ++i)
             {
                 float l = a.ch[0][(size_t) i], r = a.ch[1][(size_t) i];
@@ -1382,6 +1439,7 @@ RenderResult render (const Audio& source, double sr, double bpm, const Settings&
                 if (wobble > 0.0) { const float tr = (float) (1.0 - 0.15 * wobble * (0.5 + 0.5 * std::sin (2.0 * kPi * 5.5 * i / sr))); l *= tr; r *= tr; }
                 if (bright != 0.0) { l = hsL.process (l); r = hsR.process (r); }
                 if (lowDb != 0.0) { l = lsL.process (l); r = lsR.process (r); }
+                if (h1Db != 0.0) { l = h1L.process (l); r = h1R.process (r); }
                 if (breath > 0.0)   // a little air that follows the voice
                 {
                     env += envA * (0.5f * (std::abs (l) + std::abs (r)) - env);

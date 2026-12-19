@@ -520,6 +520,24 @@ int main (int argc, char** argv)
         settle (p);
     }
 
+    std::cout << "v1.6.6: reset buttons" << std::endl;
+    {
+        p.resetAll();
+        p.setSetting ("formant.on", 1);
+        p.setSetting ("formant.type", 9);
+        p.setSetting ("formant.strength", 40);
+        p.setSetting ("shatter.amount", 10);
+        p.resetEffectSettings ("formant");
+        check (p.getSetting ("formant.type") == 0 && p.getSetting ("formant.strength") == 70 && p.getSetting ("formant.on") == 1 && p.getSetting ("shatter.amount") == 10,
+               "RESET puts one effect's settings back, keeps it switched on, leaves other effects alone");
+        p.setSetting ("formant.strength", 40);
+        p.setSetting ("formant.type", 1);
+        settle (p);
+        snapshot (p, fx ("formant"), outDir.getChildFile ("screenshot_reset.png"));
+        p.resetAll();
+        settle (p);
+    }
+
     std::cout << "Screenshots" << std::endl;
     p.loadRecipe ("Crystal Riser");
     p.setSetting ("key", 3);

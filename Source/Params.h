@@ -129,7 +129,7 @@ inline const std::vector<EffectDef>& effects()
                               knob ("pitch.step", "Step", -3, 3, 0, " st") } },
         { "formant", "FORMANT", { choice ("formant.type", "Type", { "Manual", "Male to Female", "Female to Male", "Child", "Giant", "Chipmunk", "Whisper", "Alien", "Elder", "Demon" }, 0),
                                   knob ("formant.strength", "Strength", 0, 100, 70, " %", 1.0),
-                                  knob ("formant.amount", "Shift (Manual)", -12, 12, -5, "", 1.0),
+                                  knob ("formant.amount", "Shift (Manual)", -12, 12, -3, "", 1.0),
                                   knob ("formant.fine", "Fine", -6, 6, 0, "", 0.5) } },
         { "harmony", "HARMONY", { choice ("harmony.layers", "Layers", { "Octave up", "Octave down", "Fifth up", "Oct up + down", "Choir (all)" }, 3),
                                   knob ("harmony.mix", "Mix", 0, 100, 50, " %") } },
